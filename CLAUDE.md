@@ -16,7 +16,7 @@ Rules: [problem-statement.md](problem-statement.md), scoring: [evaluation.md](ev
   EOS is an ordinary token, exactly `output_tokens` per request). Verify every optimization token for token.
 - Pinned stack: torch 2.12.0+cu126, transformers 5.15.1, target revision 8faed761d45a263340a0528343f099c05c9a4323.
 - Never use request IDs, release patterns or practice-trace shapes to make decisions.
-- The report must be written by the team. Claude may review it but does not write the narrative.
+- Individual competition, deadline 2026-12-20. The report must be written by the user. Claude may review it but does not write the narrative.
 
 ## Conventions
 - Branch per phase or sub-task; one commit per completed sub-task; conventional commit messages.

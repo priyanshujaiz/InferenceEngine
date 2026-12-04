@@ -1,6 +1,7 @@
 # Drafts on Two Clocks · Phase Plan
 
-Working plan from kickoff (2026-12-04) to submission (target: **2026-12-31**).
+Working plan from kickoff (2026-12-04) to a **hard personal deadline of 2026-12-20** (individual competition).
+Phase dates are tight on purpose: if a phase slips, cut optional items (marked *optional*), never the exit gates.
 Each phase has a goal, tasks, deliverables and an **exit gate**. Do not start a phase until the gate of the
 phase it depends on is passed. Update the **Status** column and the **Progress log** at the end of every
 work session; this file plus `CLAUDE.md` is how a new session (human or Claude) picks up where we left off.
@@ -13,15 +14,15 @@ Source of truth for rules: [problem-statement.md](problem-statement.md) and [eva
 
 | Phase | Name | Target dates | Status |
 |---|---|---|---|
-| 0 | Repo setup and research | Dec 4 – Dec 6 | ⬜ not started |
-| 1 | Harness, oracle and baseline | Dec 6 – Dec 10 | ⬜ not started |
-| 2 | Numerics study and T4 cost profile (exactness gate) | Dec 10 – Dec 12 | ⬜ not started |
-| 3 | Engine core: batched decode and KV cache | Dec 12 – Dec 17 | ⬜ not started |
-| 4 | Scheduler mechanism and ablation | Dec 17 – Dec 21 | ⬜ not started |
-| 5 | Robustness and performance hardening | Dec 21 – Dec 24 | ⬜ not started |
-| 6 | Official practice experiments | Dec 24 – Dec 26 | ⬜ not started |
-| 7 | Report, README and submission | Dec 26 – Dec 30 | ⬜ not started |
-| 8 | Live-check rehearsal and freeze | Dec 30 – Dec 31 | ⬜ not started |
+| 0 | Repo setup and research | Dec 4 – Dec 5 | 🟨 in progress |
+| 1 | Harness, oracle and baseline | Dec 5 – Dec 7 | ⬜ not started |
+| 2 | Numerics study and T4 cost profile (exactness gate) | Dec 7 – Dec 9 | ⬜ not started |
+| 3 | Engine core: batched decode and KV cache | Dec 9 – Dec 11 | ⬜ not started |
+| 4 | Scheduler mechanism and ablation | Dec 11 – Dec 14 | ⬜ not started |
+| 5 | Robustness and performance hardening | Dec 14 – Dec 15 | ⬜ not started |
+| 6 | Official practice experiments | Dec 16 – Dec 16 | ⬜ not started |
+| 7 | Report, README and submission | Dec 17 – Dec 19 | ⬜ not started |
+| 8 | Live-check rehearsal and freeze | Dec 19 – Dec 20 | ⬜ not started |
 
 Legend: ⬜ not started · 🟨 in progress · ✅ gate passed · ⛔ blocked
 
@@ -48,7 +49,7 @@ Legend: ⬜ not started · 🟨 in progress · ✅ gate passed · ⛔ blocked
 README.md                  install, one-command reproduce, design entry points
 submission.py              judge adapter: make_engine(context, variant)
 requirements.txt           extra deps (likely empty)
-report.pdf                 team-written report (Phase 7)
+report.pdf                 self-written report (Phase 7)
 PHASES.md                  this plan
 CLAUDE.md                  context for AI sessions
 engine/
@@ -80,18 +81,18 @@ results/
 
 ---
 
-## Phase 0 · Repo setup and research (Dec 4 – Dec 6)
+## Phase 0 · Repo setup and research (Dec 4 – Dec 5)
 
-**Goal:** a shared repo, a working Colab loop and a written understanding of how existing engines solve this.
+**Goal:** a repo on GitHub, a working Colab loop and a written understanding of how existing engines solve this.
 
 Tasks
-- [ ] Initialize git, push to the private GitHub repo, add `.gitignore` (models, `public-inputs.json`, caches).
+- [x] Initialize git, push to the private GitHub repo, add `.gitignore` (grown as files appear).
 - [ ] Create the layout above with empty modules.
-- [ ] Add `CLAUDE.md` and keep this file updated.
+- [x] Add `CLAUDE.md` and keep this file updated.
 - [ ] Colab loop: notebook that clones the repo, runs `benchmark/setup_t4.py`, runs `prepare_inputs.py`,
       loads Qwen2.5-1.5B FP16 at the pinned revision and does one forward.
 - [ ] Local CPU loop: a tiny randomly initialized `Qwen2ForCausalLM` config for fast logic tests.
-- [ ] Study the references (see **References** below) and write `docs/research-notes.md`:
+- [x] Study the references (see **References** below) and write `docs/research-notes.md`:
       how they schedule prefill vs decode, chunk sizes, KV layout, CUDA graphs, what applies to a T4 and
       to an 8-request cap, and what we will **not** copy (licence and attribution go in the report).
       ✅ First version written 2026-12-04.
@@ -100,12 +101,12 @@ Tasks
 
 Deliverables: repo on GitHub, `docs/research-notes.md`, Colab notebook that loads the model.
 
-**Exit gate:** a teammate can clone, open Colab on a T4, and get `T4 environment and Qwen2 import verified.`
+**Exit gate:** from a fresh clone, you can open Colab on a T4, and get `T4 environment and Qwen2 import verified.`
 plus one model forward, by following the README alone.
 
 ---
 
-## Phase 1 · Harness, oracle and baseline (Dec 6 – Dec 10)
+## Phase 1 · Harness, oracle and baseline (Dec 5 – Dec 7)
 
 **Goal:** be able to run any engine on any trace and get trustworthy, scored, recorded numbers.
 
@@ -136,7 +137,7 @@ against the required schema.
 
 ---
 
-## Phase 2 · Numerics study and T4 cost profile — the exactness gate (Dec 10 – Dec 12)
+## Phase 2 · Numerics study and T4 cost profile — the exactness gate (Dec 7 – Dec 9)
 
 **Goal:** know, with data, (a) which forward shapes reproduce the oracle's tokens on a T4 in FP16, and
 (b) what each kind of forward costs, so the Phase 4 budget is chosen from measurements (Sarathi §4.3).
@@ -163,11 +164,11 @@ Cost profile on the T4 (`docs/numerics.md`, second table)
 Deliverable: `docs/numerics.md` with both tables and a **decision**: which forward shapes the optimized
 engine may use, which fallback keeps exactness if a shape is unsafe, and the measured cost model.
 
-**Exit gate:** a written, data-backed decision the whole team agrees on.
+**Exit gate:** a written, data-backed decision recorded in `docs/numerics.md`.
 
 ---
 
-## Phase 3 · Engine core: batched decode and KV cache (Dec 12 – Dec 17)
+## Phase 3 · Engine core: batched decode and KV cache (Dec 9 – Dec 11)
 
 **Goal:** a correct engine whose per-step cost is much lower than the baseline's, within the Phase 2 rules.
 
@@ -188,7 +189,7 @@ measured and lower than the baseline's.
 
 ---
 
-## Phase 4 · Scheduler mechanism and ablation (Dec 17 – Dec 21)
+## Phase 4 · Scheduler mechanism and ablation (Dec 11 – Dec 14)
 
 **Goal:** the mechanism we will defend in the report and live check.
 
@@ -221,7 +222,7 @@ and the ablation is ≥ as slow as optimized on the metric the mechanism targets
 
 ---
 
-## Phase 5 · Robustness and performance hardening (Dec 21 – Dec 24)
+## Phase 5 · Robustness and performance hardening (Dec 14 – Dec 15)
 
 **Goal:** survive any valid private trace.
 
@@ -239,7 +240,7 @@ Tasks
 
 ---
 
-## Phase 6 · Official practice experiments (Dec 24 – Dec 26)
+## Phase 6 · Official practice experiments (Dec 16 – Dec 16)
 
 **Goal:** the measured evidence for the report.
 
@@ -254,12 +255,12 @@ Tasks
 
 ---
 
-## Phase 7 · Report, README and submission (Dec 26 – Dec 30)
+## Phase 7 · Report, README and submission (Dec 17 – Dec 19)
 
 **Goal:** everything the judges grade outside the hidden replays.
 
 Tasks
-- [ ] **Report (3–5 pages), typed by the team in its own words**: hypothesis, design (one full step, cache
+- [ ] **Report (3–5 pages), typed by you in your own words**: hypothesis, design (one full step, cache
       ownership, exactness), measurements, analysis, contributions (including reused code and AI-assisted
       coding). Claude can review for technical accuracy, but must not write the narrative.
 - [ ] README: install, the one reproduce command, design entry points and file map.
@@ -270,11 +271,11 @@ Tasks
 
 ---
 
-## Phase 8 · Live-check rehearsal and freeze (Dec 30 – Dec 31)
+## Phase 8 · Live-check rehearsal and freeze (Dec 19 – Dec 20)
 
 - [ ] Rehearse the 5-minute check: run a mini-trace (4 short burst + 4 steady + 2 long) with the optimized
       adapter, show timestamp records, confirm exactness.
-- [ ] Each team member can point to one scheduler decision in code and the counter that shows its effect.
+- [ ] You can point to one scheduler decision in code and the counter that shows its effect.
 - [ ] Code freeze; tag the submitted commit.
 
 ---
@@ -294,7 +295,7 @@ Tasks
 ## References
 
 All references live **outside this repo** in `../Refrences/` (absolute: `/home/priyanshu/projects/Refrences/`)
-and are not committed. Teammates recreate it with:
+and are not committed. Recreate it on another machine with:
 
 ```bash
 cd .. && mkdir -p Refrences && cd Refrences
@@ -344,11 +345,9 @@ They are for **ideas and design reasoning**. Our engine is our own code. Anythin
 
 ## Open questions
 
-- Exact submission deadline from the event announcement (plan assumes Dec 31).
-- Team size and who owns which phases.
+- Official submission deadline from the event announcement (we finish by Dec 20 regardless).
 - For organizers: does a paused request that keeps its KV count toward the 8 active requests? May scheduling
   use the `output_tokens` field? Is emitting a token during the next `step` call (overlap scheduling) allowed?
-- Holiday availability Dec 24 – Dec 31 (Phases 6–8 fall there; if needed, pull Phase 5 forward to leave buffer).
 
 ---
 
@@ -359,3 +358,4 @@ They are for **ideas and design reasoning**. Our engine is our own code. Anythin
 | 2026-12-04 | 0 | Read the kit, wrote this phase plan | Share repo link and reference projects; start Phase 0 |
 | 2026-12-04 | 0 | Git set up and pushed; added References section (4 papers, 2 repos) with a per-phase mapping | Discuss the plan, then start Phase 0 tasks |
 | 2026-12-04 | 0 | Studied references, wrote `docs/research-notes.md`; found heavy prefix sharing in public traces; expanded Phase 2 (cost profile, CUDA graphs, prefix reuse) and listed 3 candidate mechanisms in Phase 4 | Repo skeleton, Colab loop, organizer questions |
+| 2026-12-04 | 0 | Individual competition; deadline moved to Dec 20; phases re-dated | Phase 0 tasks |
