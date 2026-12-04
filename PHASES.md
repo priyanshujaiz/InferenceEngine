@@ -15,7 +15,7 @@ Source of truth for rules: [problem-statement.md](problem-statement.md) and [eva
 |---|---|---|---|
 | 0 | Repo setup and research | Dec 4 – Dec 6 | ⬜ not started |
 | 1 | Harness, oracle and baseline | Dec 6 – Dec 10 | ⬜ not started |
-| 2 | Numerics study (exactness gate) | Dec 10 – Dec 12 | ⬜ not started |
+| 2 | Numerics study and T4 cost profile (exactness gate) | Dec 10 – Dec 12 | ⬜ not started |
 | 3 | Engine core: batched decode and KV cache | Dec 12 – Dec 17 | ⬜ not started |
 | 4 | Scheduler mechanism and ablation | Dec 17 – Dec 21 | ⬜ not started |
 | 5 | Robustness and performance hardening | Dec 21 – Dec 24 | ⬜ not started |
@@ -94,6 +94,9 @@ Tasks
 - [ ] Study the references (see **References** below) and write `docs/research-notes.md`:
       how they schedule prefill vs decode, chunk sizes, KV layout, CUDA graphs, what applies to a T4 and
       to an 8-request cap, and what we will **not** copy (licence and attribution go in the report).
+      ✅ First version written 2026-12-04.
+- [ ] Ask the organizers (see Open questions): does a request with paused, cached KV count toward the 8 active
+      slots; may scheduling use `output_tokens`; is emitting a token one `step` after it is host-ready allowed.
 
 Deliverables: repo on GitHub, `docs/research-notes.md`, Colab notebook that loads the model.
 
@@ -133,23 +136,32 @@ against the required schema.
 
 ---
 
-## Phase 2 · Numerics study — the exactness gate (Dec 10 – Dec 12)
+## Phase 2 · Numerics study and T4 cost profile — the exactness gate (Dec 10 – Dec 12)
 
-**Goal:** know, with data, which forward shapes reproduce the oracle's tokens on a T4 in FP16.
+**Goal:** know, with data, (a) which forward shapes reproduce the oracle's tokens on a T4 in FP16, and
+(b) what each kind of forward costs, so the Phase 4 budget is chosen from measurements (Sarathi §4.3).
 
-Experiments (`scripts/numerics_study.py`, findings in `docs/numerics.md`)
+Exactness experiments (`scripts/numerics_study.py`, findings in `docs/numerics.md`)
 - [ ] Batched decode of N requests (N = 2…8) vs single-request decode: same lengths, mixed lengths with
-      padding + attention mask, mixed lengths without padding (varlen-style).
+      padding + attention mask, and ORCA-style selective batching (batched linear layers, per-request attention).
 - [ ] Prefill chunk sizes 32 / 64 / 128 / 256 / full vs the oracle's 128.
 - [ ] Prefill chunk and decode tokens fused in one forward vs separate forwards.
 - [ ] Multi-token verification (speculative-style, k = 2…8) vs one-token decode.
-- [ ] SDPA backend choices available on sm75 (math vs memory-efficient), our own KV cache vs HF cache.
+- [ ] Our own pre-sized (static) KV cache with masking vs HF dynamic cache; SDPA backends available on sm75.
+- [ ] **CUDA-graph replay** of a single-request decode vs eager (expected identical).
+- [ ] **Prefix KV reuse at 128-token boundaries** (KV and boundary logits copied from an earlier request) vs
+      fresh prefill (expected identical; the public traces share prefixes heavily, see research notes).
 - [ ] Workloads: both practice traces + ≥ 200 random prompts covering the full envelope (1–768 tokens,
       1–64 outputs, repeated / shared-prefix prompts).
 - [ ] For each configuration: number of mismatched requests, first mismatch position, logit margin there.
 
-Deliverable: `docs/numerics.md` with a table and a **decision**: which batching / chunking shapes the
-optimized engine is allowed to use, and which fallback keeps exactness if none are safe.
+Cost profile on the T4 (`docs/numerics.md`, second table)
+- [ ] Step time of: single decode (eager / CUDA graph), batched decode N = 1…8, prefill chunk 32…768,
+      prefill chunk + N decodes, at short and long contexts.
+- [ ] Baseline per-step time breakdown on both practice traces (where do the worst TTFT and worst gap come from).
+
+Deliverable: `docs/numerics.md` with both tables and a **decision**: which forward shapes the optimized
+engine may use, which fallback keeps exactness if a shape is unsafe, and the measured cost model.
 
 **Exit gate:** a written, data-backed decision the whole team agrees on.
 
@@ -180,12 +192,23 @@ measured and lower than the baseline's.
 
 **Goal:** the mechanism we will defend in the report and live check.
 
-Working hypothesis (to confirm with data; refine after reading reference projects):
-a **stall-aware step budget** — each step always decodes every active stream, then spends a bounded
-token budget on prefill chunks (smallest chunk shape that Phase 2 marks exact), with admission and prefill
-order chosen from arrived lengths and queue state to cut worst TTFT without breaking the makespan guard.
+Candidate mechanisms (choose with Phase 2 data; details in [docs/research-notes.md](docs/research-notes.md)):
+
+1. **Stall-free step budget (Sarathi-Serve).** Each step always decodes every active stream first, then spends
+   a bounded, profiled budget on prefill chunks. Targets Pressure worst gap. If fused forwards are not exact,
+   keep the budget idea with separate forwards.
+2. **Prefix KV reuse at 128-token boundaries (vLLM / `scheduler` rung-07).** Reuse KV and boundary logits from
+   earlier requests in the same replay. Expected exact; cuts TTFT and prefill load. Public traces share
+   prefixes heavily, and the private envelope says prompts may repeat or share prefixes.
+3. **Work-aware admission and prefill order (FastServe-inspired).** Use the arrived prompt length and the
+   known `output_tokens` to order admission and prefills (remaining-work aware) to cut worst TTFT under the
+   8-request cap, while respecting the makespan guard.
+
+Pick **one primary mechanism** for the ablation (the one we explain in the report and live check). The others
+may stay enabled in both optimized and ablation, so the ablation still changes exactly one thing.
 
 Tasks
+- [ ] Choose the primary mechanism from Phase 2 data; record the decision in `docs/design.md`.
 - [ ] Implement the policy in `scheduler.py` behind a single switch.
 - [ ] Ablation = same engine, mechanism replaced by the fixed baseline policy (one 128-chunk per step after
       decodes). Exposed as `make_engine(ctx, "ablation")`.
@@ -208,7 +231,8 @@ Tasks
       empty-`arrivals` steps, Pressure with 5 and 24 requests and steady outputs 12 and 64.
 - [ ] Verify the 90 s deadline with margin on the heaviest valid trace.
 - [ ] Verify fresh state on every `make_engine` call (run two replays back to back, compare).
-- [ ] Optional optimizations if time allows and Phase 2 permits: prefix reuse within a replay, CUDA graphs.
+- [ ] Optional optimizations if time allows and Phase 2 permits: whichever of the Phase 4 candidates were not
+      built yet, and CUDA graphs if not done in Phase 3.
 - [ ] Freeze parameters.
 
 **Exit gate:** all stress traces exact; no crash, timeout or contract violation.
@@ -322,6 +346,9 @@ They are for **ideas and design reasoning**. Our engine is our own code. Anythin
 
 - Exact submission deadline from the event announcement (plan assumes Dec 31).
 - Team size and who owns which phases.
+- For organizers: does a paused request that keeps its KV count toward the 8 active requests? May scheduling
+  use the `output_tokens` field? Is emitting a token during the next `step` call (overlap scheduling) allowed?
+- Holiday availability Dec 24 – Dec 31 (Phases 6–8 fall there; if needed, pull Phase 5 forward to leave buffer).
 
 ---
 
@@ -331,3 +358,4 @@ They are for **ideas and design reasoning**. Our engine is our own code. Anythin
 |---|---|---|---|
 | 2026-12-04 | 0 | Read the kit, wrote this phase plan | Share repo link and reference projects; start Phase 0 |
 | 2026-12-04 | 0 | Git set up and pushed; added References section (4 papers, 2 repos) with a per-phase mapping | Discuss the plan, then start Phase 0 tasks |
+| 2026-12-04 | 0 | Studied references, wrote `docs/research-notes.md`; found heavy prefix sharing in public traces; expanded Phase 2 (cost profile, CUDA graphs, prefix reuse) and listed 3 candidate mechanisms in Phase 4 | Repo skeleton, Colab loop, organizer questions |
