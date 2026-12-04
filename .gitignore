@@ -1,3 +1,11 @@
-# Kit PDFs duplicate problem-statement.md and evaluation.md
+# Local-only working files (planning, notes, AI context): not part of the submission
+CLAUDE.md
+PHASES.md
+docs/
+
+# Organizer kit material kept locally for reference
+problem-statement.md
 problem-statement.pdf
+evaluation.md
 evaluation.pdf
+colab.ipynb
