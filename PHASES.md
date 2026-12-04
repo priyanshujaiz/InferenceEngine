@@ -91,7 +91,7 @@ Tasks
 - [ ] Colab loop: notebook that clones the repo, runs `benchmark/setup_t4.py`, runs `prepare_inputs.py`,
       loads Qwen2.5-1.5B FP16 at the pinned revision and does one forward.
 - [ ] Local CPU loop: a tiny randomly initialized `Qwen2ForCausalLM` config for fast logic tests.
-- [ ] Study the 1–2 reference projects (to be shared) and write `docs/research-notes.md`:
+- [ ] Study the references (see **References** below) and write `docs/research-notes.md`:
       how they schedule prefill vs decode, chunk sizes, KV layout, CUDA graphs, what applies to a T4 and
       to an 8-request cap, and what we will **not** copy (licence and attribution go in the report).
 
@@ -267,12 +267,54 @@ Tasks
 
 ---
 
-## Reference projects (to be added)
+## References
 
-| Project | Link | What we learn from it | Notes in |
+All references live **outside this repo** in `../Refrences/` (absolute: `/home/priyanshu/projects/Refrences/`)
+and are not committed. Teammates recreate it with:
+
+```bash
+cd .. && mkdir -p Refrences && cd Refrences
+git clone git@github.com:microsoft/sarathi-serve.git
+git clone git@github.com:GuyOnWifi/scheduler.git
+# + copy the four PDFs below
+```
+
+They are for **ideas and design reasoning**. Our engine is our own code. Anything we reuse or adapt is credited in
+`docs/research-notes.md` and in the report's Contributions section.
+
+### Papers
+
+| Short name | File | Paper | Key idea for us |
 |---|---|---|---|
-| _TBD_ | | | `docs/research-notes.md` |
-| _TBD_ | | | `docs/research-notes.md` |
+| **ORCA** | `ORCA.pdf` | Orca: A Distributed Serving System for Transformer-Based Generative Models (OSDI '22) | Iteration-level scheduling (continuous batching): reschedule every step and let new requests join a running decode batch. "Selective batching": batch the non-attention ops, run attention per request. |
+| **vLLM** | `vLLM.pdf` | Efficient Memory Management for LLM Serving with PagedAttention (SOSP '23) | Block/paged KV cache, block tables, prefix sharing. Mostly relevant to cache management and prefix reuse; memory is not our bottleneck (8 requests × ≤ 832 tokens). |
+| **Sarathi-Serve** | `SarthiServe.pdf` | Taming Throughput-Latency Tradeoff in LLM Inference with Sarathi-Serve (OSDI '24) | **Chunked prefill + stall-free batching**: each iteration has a token budget; ongoing decodes are always included, and prefill chunks fill the rest. Directly addresses the Pressure benchmark (decode stalls caused by long prefills). **Primary reference.** |
+| **FastServe** | `FastServe.pdf` | Fast Distributed Inference Serving for LLMs (preemptive scheduling, skip-join MLFQ) | Preemptive, length-aware priority scheduling to reduce queueing and head-of-line blocking. Relevant to admission order and Burst worst TTFT. |
+
+### Code
+
+| Repo | Path | Licence | What to look at |
+|---|---|---|---|
+| **sarathi-serve** (microsoft) | `../Refrences/sarathi-serve` | Apache-2.0 (reuse allowed with attribution) | `sarathi/core/scheduler/sarathi_scheduler.py`: token-budget scheduler; `_get_seq_next_num_prefill_tokens` (chunk size = budget − tokens already batched) and the optional dynamic chunk schedule (`low_chunk_size` → `high_chunk_size`). Siblings for comparison: `orca_scheduler.py`, `vllm_scheduler.py`, `simple_chunking_scheduler.py`, `faster_transformer_scheduler.py`. Cache: `sarathi/core/block_space_manager/`. Metrics: `sarathi/metrics/`. |
+| **scheduler** (GuyOnWifi, Qwen3-0.6B engine built step by step) | `../Refrences/scheduler` | **No LICENSE file**: read for ideas only, do not copy code | One git tag per optimization; diff them to see each one in isolation: `rung-02-kv-cache`, `rung-03-continuous`, `rung-04-chunked`, `rung-05-flash-attn`, `rung-06-paged`, `rung-07-prefix`, `rung-08-graphs`, `rung-09-overlap`, `rung-10-compile`. Files: `engine.py` (`ChunkedRaggedPaged.schedule`/`step`), `model/kv_cache.py`, `model/batch_meta.py`, `model/attention.py`, `bench/driver.py`, `bench/metrics.py`. Write-up: easonhuang.dev/blog/llm_inference_engine. Its README results table shows how much each rung moved TTFT / ITL. |
+
+### T4 caveats (read before borrowing anything)
+- Sarathi-Serve was built for A100/H100 with custom kernels; it is **not runnable on a T4**. Use it for scheduler logic, not as a runtime.
+- `scheduler` uses FlashAttention and bf16 on an RTX 3060. **FlashAttention 2 needs sm80+; the T4 is sm75 and has no bf16.** We use FP16 and PyTorch SDPA.
+- Both check correctness against Hugging Face only loosely. We need **token-exact** match with a 128-chunk single-request oracle, so every borrowed idea must pass the Phase 2 numerics checks.
+
+### Which reference to use in which phase
+
+| Phase | Read / study | Question to answer |
+|---|---|---|
+| 0 Research | All four papers (abstract, design, evaluation); `scheduler` README + blog | Which ideas fit 1 GPU, ≤ 8 active requests, ≤ 768-token prompts and exact greedy output? |
+| 1 Harness / baseline | `scheduler/bench/driver.py`, `bench/metrics.py`; `sarathi/metrics/` | How do they timestamp tokens and compute TTFT / ITL percentiles? |
+| 2 Numerics | `scheduler` tags `rung-03` → `rung-05` (how batching / ragged tensors change the forward); Sarathi paper section on chunking overhead | Which batch shapes change results, and what does chunking cost per step? |
+| 3 Engine core | ORCA (iteration-level scheduling, selective batching); `scheduler` `model/kv_cache.py`, `batch_meta.py`, tags `rung-02`, `rung-03`, `rung-08-graphs` | How to lay out the KV cache and batch decodes; whether CUDA graphs are worth it on a T4 |
+| 4 Scheduler mechanism | **Sarathi-Serve paper + `sarathi_scheduler.py`** (token budget, stall-free batching); FastServe (priority / preemption for TTFT); `scheduler` `rung-04-chunked`, `engine.py` `schedule()` | How to pick per-step prefill budget and admission order to cut both worst TTFT and worst decode gap |
+| 5 Hardening | vLLM paper (prefix sharing); `scheduler` `rung-07-prefix`, `rung-09-overlap` | Is prefix reuse or CPU/GPU overlap safe and worth adding? |
+| 6 Experiments | Sarathi-Serve and `scheduler` evaluation sections | How they present latency trade-offs and ablations |
+| 7 Report | All four papers for related-work citations | Correct attribution of the ideas we used |
 
 ---
 
@@ -280,7 +322,6 @@ Tasks
 
 - Exact submission deadline from the event announcement (plan assumes Dec 31).
 - Team size and who owns which phases.
-- Which reference projects we study.
 
 ---
 
@@ -289,3 +330,4 @@ Tasks
 | Date | Phase | What was done | Next step |
 |---|---|---|---|
 | 2026-12-04 | 0 | Read the kit, wrote this phase plan | Share repo link and reference projects; start Phase 0 |
+| 2026-12-04 | 0 | Git set up and pushed; added References section (4 papers, 2 repos) with a per-phase mapping | Discuss the plan, then start Phase 0 tasks |

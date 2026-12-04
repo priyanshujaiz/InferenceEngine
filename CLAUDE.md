@@ -7,6 +7,9 @@ Rules: [problem-statement.md](problem-statement.md), scoring: [evaluation.md](ev
 1. [PHASES.md](PHASES.md): status board, current phase, its tasks and exit gate, and the progress log.
 2. `docs/` (once it exists): research notes, numerics decision, design.
 3. `git log --oneline -20` for what was done most recently.
+4. For the current phase, the matching row of "Which reference to use in which phase" in PHASES.md.
+   References (papers + code) are outside the repo in `../Refrences/`. Use them for ideas; `scheduler` has
+   no licence, so don't copy its code; credit anything reused from Apache-2.0 `sarathi-serve`.
 
 ## Hard rules
 - Greedy output must match the oracle exactly (128-token prefill chunks, one-token decode, lowest-ID tie-break,
