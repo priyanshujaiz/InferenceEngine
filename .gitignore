@@ -9,3 +9,6 @@ problem-statement.pdf
 evaluation.md
 evaluation.pdf
 colab.ipynb
+
+# Python bytecode
+__pycache__/
