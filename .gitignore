@@ -12,3 +12,9 @@ colab.ipynb
 
 # Python bytecode
 __pycache__/
+
+# virtual environment
+.venv
+# Local CPU environment and test cache
+.venv/
+.pytest_cache/
