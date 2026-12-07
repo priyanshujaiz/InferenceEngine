@@ -50,6 +50,27 @@ class KVCache:
         return self.k[layer][:, :, :end], self.v[layer][:, :, :end]
 
 
+class KVPool:
+    """KV storage for `slots` requests in one tensor per layer: (slots, kv_heads, capacity, head_dim).
+
+    `cache(slot)` returns a KVCache whose tensors are views of that slot, so prefill through QwenForward.forward
+    writes straight into the pool, and a CUDA graph can read any slot through a slot index held on the device.
+    """
+
+    def __init__(self, num_layers: int, kv_heads: int, head_dim: int, slots: int, capacity: int, device, dtype):
+        shape = (slots, kv_heads, capacity, head_dim)
+        self.k = [torch.zeros(shape, device=device, dtype=dtype) for _ in range(num_layers)]
+        self.v = [torch.zeros(shape, device=device, dtype=dtype) for _ in range(num_layers)]
+        self.slots, self.capacity = slots, capacity
+
+    def cache(self, slot: int) -> KVCache:
+        c = KVCache.__new__(KVCache)
+        c.k = [k[slot:slot + 1] for k in self.k]
+        c.v = [v[slot:slot + 1] for v in self.v]
+        c.capacity, c.length = self.capacity, 0
+        return c
+
+
 class QwenForward:
     """Forward passes for one request at a time, numerically mirroring HF's Qwen2ForCausalLM with SDPA."""
 
@@ -69,6 +90,9 @@ class QwenForward:
 
     def new_cache(self, capacity: int) -> KVCache:
         return KVCache(self.num_layers, self.kv_heads, self.head_dim, capacity, self.device, self.dtype)
+
+    def new_pool(self, slots: int, capacity: int) -> KVPool:
+        return KVPool(self.num_layers, self.kv_heads, self.head_dim, slots, capacity, self.device, self.dtype)
 
     def _attention(self, q, k, v, offset: int) -> torch.Tensor:
         """q: (1, heads, T, d); k, v: (1, kv_heads, offset + T, d). Returns (1, T, heads, d)."""

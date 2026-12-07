@@ -128,3 +128,23 @@ def test_cache_clone_and_last_only_head():
         chunk = torch.tensor(PROMPTS[2][128:256])
         e = c.clone(length=128)
         torch.testing.assert_close(fwd.forward(chunk, d, last_only=True), fwd.forward(chunk, e), rtol=1e-5, atol=1e-5)
+
+
+def test_full_graph_decode_body_matches_forward_on_cpu():
+    """FullGraphDecode's body (run eagerly) against the verified forward, through pool slots."""
+    from engine.graphs import FullGraphDecode
+
+    fwd = QwenForward(tiny_context(dtype=torch.float16).target)
+    pool = fwd.new_pool(slots=3, capacity=300)
+    dec = FullGraphDecode(fwd, pool, use_graphs=False)
+    with torch.inference_mode():
+        for slot, prompt in enumerate(PROMPTS[:3]):
+            (ref,) = prefilled(fwd, [prompt])
+            cache = pool.cache(slot)
+            for i in range(0, len(prompt), PREFILL_CHUNK):
+                fwd.forward(torch.tensor(prompt[i:i + PREFILL_CHUNK]), cache)
+            for tok in (5, 77, 1234):
+                expected = fwd.forward(torch.tensor([tok]), ref)
+                assert torch.equal(dec.step(tok, slot, cache), expected)
+            assert cache.length == ref.length
+        assert torch.equal(pool.k[1][2:3, :, :cache.length], cache.k[1][:, :, :cache.length])  # last slot used

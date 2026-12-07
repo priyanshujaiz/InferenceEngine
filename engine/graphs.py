@@ -100,3 +100,84 @@ class GraphedDecode:
         for cache in caches:
             cache.length += 1
         return [logits.clone() for logits in self.out[self.layers][3]]
+
+
+class FullGraphDecode:
+    """Single-request decode as one CUDA graph per KV length, attention included.
+
+    A graph fixes shapes and memory addresses, so: KV lives in a KVPool (one tensor per layer, one slot per
+    request), the slot index, token and position are device tensors filled before replay, and there is one graph
+    per KV length L (the number of tokens already cached). Inside the graph each layer writes the new key/value at
+    position L of the slot, copies the slot's first L + 1 keys/values out of the pool (a contiguous tensor, the
+    layout HF's DynamicCache uses) and runs the oracle's decode attention call on them.
+
+    Graphs depend only on the weights and the pool's addresses, not on any request, so they are captured once
+    during warmup. Without CUDA (`use_graphs=False`) the same body runs eagerly for CPU tests.
+    """
+
+    def __init__(self, fwd: QwenForward, pool, lengths=None, use_graphs: bool | None = None, progress=None):
+        self.f, self.pool = fwd, pool
+        dev = fwd.device
+        self.use_graphs = (dev.type == "cuda") if use_graphs is None else use_graphs
+        self.ids = torch.zeros(1, 1, dtype=torch.long, device=dev)
+        self.pos = torch.zeros(1, 1, dtype=torch.long, device=dev)
+        self.slot = torch.zeros(1, dtype=torch.long, device=dev)
+        self.logits = torch.zeros(fwd.lm.lm_head.weight.shape[0], dtype=fwd.dtype, device=dev)
+        self.graphs: dict[int, torch.cuda.CUDAGraph] = {}
+        if self.use_graphs:
+            self._capture(list(lengths if lengths is not None else range(1, pool.capacity)), progress)
+
+    def _body(self, length: int) -> None:
+        f, inner, d = self.f, self.f.inner, self.f.head_dim
+        h = inner.embed_tokens(self.ids)
+        cos, sin = inner.rotary_emb(h, self.pos)
+        for i, layer in enumerate(inner.layers):
+            attn = layer.self_attn
+            residual = h
+            x = layer.input_layernorm(h)
+            q = attn.q_proj(x).view(1, 1, -1, d).transpose(1, 2)
+            k = attn.k_proj(x).view(1, 1, -1, d).transpose(1, 2)
+            v = attn.v_proj(x).view(1, 1, -1, d).transpose(1, 2)
+            q, k = apply_rotary_pos_emb(q, k, cos, sin)
+            kp, vp = self.pool.k[i], self.pool.v[i]
+            kp[:, :, length].index_copy_(0, self.slot, k[:, :, 0])
+            vp[:, :, length].index_copy_(0, self.slot, v[:, :, 0])
+            k_all = kp[:, :, :length + 1].index_select(0, self.slot)
+            v_all = vp[:, :, :length + 1].index_select(0, self.slot)
+            a = f._attention(q, k_all, v_all, length)
+            h = residual + attn.o_proj(a.reshape(1, 1, -1))
+            h = h + layer.mlp(layer.post_attention_layernorm(h))
+        h = inner.norm(h)
+        self.logits.copy_(f.lm.lm_head(h)[0, -1])
+
+    def _capture(self, lengths: list[int], progress) -> None:
+        side = torch.cuda.Stream()
+        side.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(side):  # warm up kernels outside capture (writes junk into slot 0 only)
+            for length in lengths[:2]:
+                self._body(length)
+        torch.cuda.current_stream().wait_stream(side)
+        mem = torch.cuda.graph_pool_handle()
+        for n, length in enumerate(lengths):
+            g = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(g, pool=mem):
+                self._body(length)
+            self.graphs[length] = g
+            if progress and (n + 1) % progress == 0:
+                print(f"  captured {n + 1}/{len(lengths)} graphs", flush=True)
+
+    def step(self, token: int, slot: int, cache: KVCache) -> torch.Tensor:
+        """Decode `token` for the request in pool slot `slot` (whose view is `cache`); returns the logits buffer,
+        valid until the next call."""
+        length = cache.length
+        if length + 1 > cache.capacity:
+            raise ValueError("KV cache overflow")
+        self.ids.fill_(token)
+        self.pos.fill_(length)
+        self.slot.fill_(slot)
+        if self.use_graphs:
+            self.graphs[length].replay()
+        else:
+            self._body(length)
+        cache.length = length + 1
+        return self.logits
