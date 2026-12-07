@@ -85,9 +85,11 @@ class GraphedDecode:
         """Feed one token per request (cache positions taken from each cache); return each request's logits."""
         if len(tokens) != self.batch or len(caches) != self.batch:
             raise ValueError(f"expected {self.batch} requests")
-        dev = self.ids.device
-        self.ids.copy_(torch.tensor([tokens], dtype=torch.long, device=dev))
-        self.pos.copy_(torch.tensor([[c.length for c in caches]], dtype=torch.long, device=dev))
+        # fill_ with host scalars is a kernel launch; a pageable host-to-device copy could block the host and
+        # serialize work issued to several CUDA streams
+        for j, (tok, cache) in enumerate(zip(tokens, caches)):
+            self.ids[0, j].fill_(tok)
+            self.pos[0, j].fill_(cache.length)
         for i in range(self.layers + 1):
             self._run(i)
             if i == self.layers:
