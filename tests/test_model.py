@@ -41,3 +41,90 @@ def test_cache_overflow_raises():
     cache = fwd.new_cache(4)
     with torch.inference_mode(), pytest.raises(ValueError, match="overflow"):
         fwd.forward(torch.arange(5), cache)
+
+
+# ---- batched forms (engine/model.py forward_ragged, engine/graphs.py) --------------------------------------------
+# On CPU these check the logic: single-request shapes must stay bit-identical, batched shapes must agree closely.
+# Whether batched shapes are bit-identical on the T4 is what scripts/numerics_study.py measures.
+
+from engine.graphs import GraphedDecode  # noqa: E402
+
+
+def prefilled(fwd, prompts, extra=8):
+    caches = []
+    for p in prompts:
+        c = fwd.new_cache(len(p) + extra)
+        for i in range(0, len(p), PREFILL_CHUNK):
+            fwd.forward(torch.tensor(p[i:i + PREFILL_CHUNK]), c)
+        caches.append(c)
+    return caches
+
+
+PROMPTS = [[(7 * i + 3 * n) % 150_000 for i in range(n)] for n in (1, 130, 257, 64)]
+
+
+def test_ragged_single_segment_is_bit_identical():
+    fwd = QwenForward(tiny_context(dtype=torch.float16).target)
+    with torch.inference_mode():
+        a, b = prefilled(fwd, [PROMPTS[2]] * 2)
+        for tok in (5, 9, 151_000):
+            x = torch.tensor([tok])
+            assert torch.equal(fwd.forward(x, a), fwd.forward_ragged([(x, b)])[0])
+        assert a.length == b.length
+
+
+@pytest.mark.parametrize("kwargs", [dict(head="separate"), dict(head="gathered"), dict(attn="padded"),
+                                    dict(attn="padded", pad_to=300)])
+def test_batched_decode_matches_single(kwargs):
+    fwd = QwenForward(tiny_context().target)
+    with torch.inference_mode():
+        ref, var = prefilled(fwd, PROMPTS), prefilled(fwd, PROMPTS)
+        toks = [11, 22, 33, 44]
+        expected = [fwd.forward(torch.tensor([t]), c) for t, c in zip(toks, ref)]
+        got = fwd.forward_ragged([(torch.tensor([t]), c) for t, c in zip(toks, var)], **kwargs)
+    for e, g in zip(expected, got):
+        torch.testing.assert_close(g, e, rtol=1e-5, atol=1e-5)
+        assert int(e.argmax()) == int(g.argmax())
+    assert [c.length for c in var] == [c.length for c in ref]
+
+
+def test_fused_chunk_and_decodes_match_single():
+    fwd = QwenForward(tiny_context().target)
+    long = list(range(1000, 1300))
+    with torch.inference_mode():
+        ref, var = prefilled(fwd, PROMPTS[:2]), prefilled(fwd, PROMPTS[:2])
+        p_ref, p_var = fwd.new_cache(300), fwd.new_cache(300)
+        for i in range(0, 300, PREFILL_CHUNK):
+            chunk = torch.tensor(long[i:i + PREFILL_CHUNK])
+            expected = [fwd.forward(chunk, p_ref)] + [fwd.forward(torch.tensor([5]), c) for c in ref]
+            got = fwd.forward_ragged([(chunk, p_var)] + [(torch.tensor([5]), c) for c in var])
+            for e, g in zip(expected, got):
+                torch.testing.assert_close(g, e, rtol=1e-5, atol=1e-5)
+    assert p_var.length == 300
+
+
+@pytest.mark.parametrize("batch", [1, 3])
+def test_graphed_decode_logic_on_cpu(batch):
+    fwd = QwenForward(tiny_context(dtype=torch.float16).target)
+    dec = GraphedDecode(fwd, batch, use_graphs=False)
+    with torch.inference_mode():
+        ref, var = prefilled(fwd, PROMPTS[:batch]), prefilled(fwd, PROMPTS[:batch])
+        for toks in ([3, 4, 5][:batch], [6, 7, 8][:batch]):
+            expected = [fwd.forward(torch.tensor([t]), c) for t, c in zip(toks, ref)]
+            got = dec.step(toks, var)
+            for e, g in zip(expected, got):
+                if batch == 1:
+                    assert torch.equal(e, g)
+                torch.testing.assert_close(g, e, rtol=1e-2, atol=1e-2)
+    assert [c.length for c in var] == [c.length for c in ref]
+
+
+def test_cache_clone_and_last_only_head():
+    fwd = QwenForward(tiny_context().target)
+    with torch.inference_mode():
+        (c,) = prefilled(fwd, [PROMPTS[2]])
+        d = c.clone(capacity=400, length=128)
+        assert d.length == 128 and d.capacity == 400 and torch.equal(d.k[1][:, :, :128], c.k[1][:, :, :128])
+        chunk = torch.tensor(PROMPTS[2][128:256])
+        e = c.clone(length=128)
+        torch.testing.assert_close(fwd.forward(chunk, d, last_only=True), fwd.forward(chunk, e), rtol=1e-5, atol=1e-5)

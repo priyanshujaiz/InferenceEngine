@@ -27,6 +27,19 @@ class KVCache:
         self.capacity = capacity
         self.length = 0  # tokens stored
 
+    def clone(self, capacity: int | None = None, length: int | None = None) -> "KVCache":
+        """Copy of the first `length` tokens (default: all stored) into a new cache of `capacity` tokens."""
+        length = self.length if length is None else length
+        if length > self.length:
+            raise ValueError("cannot clone more tokens than are stored")
+        k0 = self.k[0]
+        new = KVCache(len(self.k), k0.shape[1], k0.shape[3], capacity or self.capacity, k0.device, k0.dtype)
+        for i in range(len(self.k)):
+            new.k[i][:, :, :length] = self.k[i][:, :, :length]
+            new.v[i][:, :, :length] = self.v[i][:, :, :length]
+        new.length = length
+        return new
+
     def append(self, layer: int, k: torch.Tensor, v: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Write this forward's keys/values after the stored ones and return views of everything up to them."""
         start, end = self.length, self.length + k.shape[2]
@@ -72,8 +85,73 @@ class QwenForward:
                                                  attn_mask=mask, is_causal=False, scale=self.scaling)
         return out.transpose(1, 2).contiguous()
 
-    def forward(self, input_ids: torch.Tensor, cache: KVCache) -> torch.Tensor:
-        """Run `input_ids` (1-D) after the tokens already in `cache`; return the last position's logits (vocab,)."""
+    def _padded_decode_attention(self, q, kvs, pad_to: int | None) -> torch.Tensor:
+        """Batched decode attention: q (1, heads, B, d), one (k, v) per request; keys zero-padded to a common length
+        and masked. Returns (1, B, heads, d)."""
+        b = len(kvs)
+        length = pad_to or max(k.shape[2] for k, _ in kvs)
+        keys = q.new_zeros(b, self.kv_heads, length, self.head_dim)
+        values = torch.zeros_like(keys)
+        mask = torch.zeros(b, 1, 1, length, dtype=torch.bool, device=q.device)
+        for j, (k, v) in enumerate(kvs):
+            n = k.shape[2]
+            keys[j, :, :n], values[j, :, :n], mask[j, :, :, :n] = k[0], v[0], True
+        qb = q[0].transpose(0, 1).unsqueeze(2)  # (B, heads, 1, d)
+        out = F.scaled_dot_product_attention(qb, repeat_kv(keys, self.groups), repeat_kv(values, self.groups),
+                                             attn_mask=mask, is_causal=False, scale=self.scaling)
+        return out.transpose(1, 2).reshape(1, b, -1, self.head_dim)
+
+    def forward_ragged(self, segments: list[tuple[torch.Tensor, KVCache]], *, head: str = "separate",
+                       attn: str = "per_segment", pad_to: int | None = None) -> list[torch.Tensor]:
+        """One forward over several requests' tokens (ORCA-style selective batching).
+
+        `segments` is a list of (input_ids 1-D, cache). Embedding, norms, projections and MLP run once over all
+        tokens; attention runs per segment with the single-request call forms (`attn="per_segment"`), or, when every
+        segment is one decode token, as one padded, masked batch (`attn="padded"`, optionally padded to `pad_to`).
+        `head="separate"` runs the LM head on each segment's own rows (as the oracle does); `head="gathered"` runs
+        it once on the segments' last rows. Returns each segment's last-position logits.
+        """
+        lens = [ids.numel() for ids, _ in segments]
+        offsets = [cache.length for _, cache in segments]
+        bounds = [(sum(lens[:j]), sum(lens[:j + 1])) for j in range(len(lens))]
+        total = bounds[-1][1]
+        if attn == "padded" and any(n != 1 for n in lens):
+            raise ValueError("padded attention is only for decode segments")
+        ids = torch.cat([s[0] for s in segments]).unsqueeze(0)
+        position_ids = torch.cat([torch.arange(n, device=ids.device) + o for n, o in zip(lens, offsets)]).unsqueeze(0)
+        h = self.inner.embed_tokens(ids)
+        cos, sin = self.inner.rotary_emb(h, position_ids)
+
+        for i, layer in enumerate(self.inner.layers):
+            attn_mod = layer.self_attn
+            residual = h
+            x = layer.input_layernorm(h)
+            q = attn_mod.q_proj(x).view(1, total, -1, self.head_dim).transpose(1, 2)
+            k = attn_mod.k_proj(x).view(1, total, -1, self.head_dim).transpose(1, 2)
+            v = attn_mod.v_proj(x).view(1, total, -1, self.head_dim).transpose(1, 2)
+            q, k = apply_rotary_pos_emb(q, k, cos, sin)
+            kvs = [cache.append(i, k[:, :, a:b], v[:, :, a:b]) for (a, b), (_, cache) in zip(bounds, segments)]
+            if attn == "padded":
+                a_out = self._padded_decode_attention(q, kvs, pad_to)
+            else:
+                a_out = torch.cat([self._attention(q[:, :, a:b], k_all, v_all, off)
+                                   for (a, b), (k_all, v_all), off in zip(bounds, kvs, offsets)], dim=1)
+            h = residual + attn_mod.o_proj(a_out.reshape(1, total, -1))
+            h = h + layer.mlp(layer.post_attention_layernorm(h))
+
+        for (_, cache), n in zip(segments, lens):
+            cache.length += n
+        h = self.inner.norm(h)
+        if head == "separate":
+            return [self.lm.lm_head(h[:, a:b])[0, -1] for a, b in bounds]
+        if head == "gathered":
+            return list(self.lm.lm_head(h[:, [b - 1 for _, b in bounds]])[0])
+        raise ValueError(f"unknown head mode {head!r}")
+
+    def forward(self, input_ids: torch.Tensor, cache: KVCache, *, last_only: bool = False) -> torch.Tensor:
+        """Run `input_ids` (1-D) after the tokens already in `cache`; return the last position's logits (vocab,).
+
+        `last_only=True` runs the LM head on the last position only instead of every position (as HF does)."""
         t = input_ids.numel()
         offset = cache.length
         position_ids = (torch.arange(t, device=input_ids.device) + offset).unsqueeze(0)
@@ -95,4 +173,6 @@ class QwenForward:
 
         cache.length = offset + t
         h = self.inner.norm(h)
+        if last_only:
+            return self.lm.lm_head(h[:, -1:])[0, -1]
         return self.lm.lm_head(h)[0, -1]  # full-width LM head, as the oracle computes it
