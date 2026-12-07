@@ -1,0 +1,73 @@
+"""Exact execution backend: runs the forwards a step plan asks for, with the oracle's shapes only.
+
+Every forward contains one request (Phase 2 decision, `docs/numerics.md`): 128-token prefill chunks through
+QwenForward, and one-token decodes through a single-request CUDA graph. The decodes of a step run concurrently, one
+graph instance and one CUDA stream per request; their kernels are unchanged, so the results are bit-identical
+(measured on the T4). Tokens are read back in launch order, each as soon as its own stream has finished.
+
+This module only executes. Which requests decode or prefill, and in what order, is the scheduler's decision; a
+batched backend could later implement the same two methods.
+"""
+
+from __future__ import annotations
+
+import contextlib
+from typing import Iterator, Protocol
+
+import torch
+
+from engine.model import KVCache
+from engine.runner import PREFILL_CHUNK
+from engine.runtime import Runtime
+
+
+class Sequence(Protocol):
+    """What the backend needs from a request."""
+
+    prompt: torch.Tensor  # prompt token IDs on the device
+    prefilled: int  # prompt tokens already in the cache
+    tokens: list[int]  # committed output tokens
+    cache: KVCache
+
+
+class ExactBackend:
+    def __init__(self, runtime: Runtime):
+        self.rt = runtime
+        self.fwd = runtime.fwd
+
+    def prefill_chunk(self, seq: Sequence) -> int | None:
+        """Run the next prompt chunk of `seq` (up to 128 tokens). Returns the first output token after the final
+        chunk, else None."""
+        n = seq.prompt.numel()
+        if seq.prefilled >= n:
+            raise RuntimeError("prefill already finished")
+        end = min(seq.prefilled + PREFILL_CHUNK, n)
+        logits = self.fwd.forward(seq.prompt[seq.prefilled:end], seq.cache)
+        seq.prefilled = end
+        return int(torch.argmax(logits)) if end == n else None
+
+    def decode(self, seqs: list[Sequence]) -> Iterator[tuple[Sequence, int]]:
+        """Decode one token for each sequence (feeding its last committed token), concurrently. Yields
+        (sequence, token) in the given order, each as soon as that sequence's forward has finished."""
+        if len(seqs) > len(self.rt.decoders):
+            raise ValueError(f"at most {len(self.rt.decoders)} concurrent decodes")
+        cuda = self.rt.cuda
+        if cuda:
+            current = torch.cuda.current_stream()
+        pending = []
+        for seq, dec, stream in zip(seqs, self.rt.decoders, self.rt.streams):
+            if seq.prefilled != seq.prompt.numel() or not seq.tokens:
+                raise RuntimeError("decode before prefill finished")
+            ctx = torch.cuda.stream(stream) if cuda else contextlib.nullcontext()
+            if cuda:
+                stream.wait_stream(current)  # KV written by earlier forwards on the default stream
+            with ctx:
+                logits = dec.step([seq.tokens[-1]], [seq.cache])[0]
+                pending.append((seq, stream, torch.argmax(logits)))
+        for seq, stream, token in pending:
+            ctx = torch.cuda.stream(stream) if cuda else contextlib.nullcontext()
+            with ctx:  # the device-to-host copy waits for this stream only
+                value = int(token)
+            if cuda:
+                current.wait_stream(stream)  # later default-stream work sees this request's KV write
+            yield seq, value

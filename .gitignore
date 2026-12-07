@@ -24,3 +24,5 @@ public-inputs.json
 
 # Intermediate raw runs (final deliverable is results/practice.json)
 results/runs/
+
+.venv-gpu/
