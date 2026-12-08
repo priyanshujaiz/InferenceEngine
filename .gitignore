@@ -26,3 +26,4 @@ public-inputs.json
 results/runs/
 
 .venv-gpu/
+.cache
