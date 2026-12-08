@@ -1,24 +1,29 @@
 """The optimized engine: scheduler, KV-cache manager and execution backend behind one `step(arrivals, emit)`.
 
-    step:  queue arrivals → policy.plan(state) → admit (allocate KV) → backend decodes (emit each token as it is
-           ready) → backend prefill chunks (emit first tokens) → retire finished requests (release KV) → counters
+    step:  queue arrivals → policy.admit → admit (allocate KV, reuse a stored prefix, maybe emit a first token)
+           → policy.work → decodes, concurrent (emit each token as it is ready) → prefill chunks in order
+           (register each chunk boundary in the prefix store; emit first tokens; yield if the policy says so)
+           → retire finished requests → update learned costs and counters
 
-Everything request-specific lives in this object (queue, live requests, CacheManager, counters), so every
-`make_engine` starts empty. Shared per-process resources (graph decoders, streams) come from engine.runtime and are
-reset on creation.
+Everything request-specific lives in this object (queue, live and paused requests, CacheManager, PrefixStore,
+policy state, counters), so every `make_engine` starts empty. Shared per-process resources (graph decoders,
+streams) come from engine.runtime and are reset on creation.
 """
 
 from __future__ import annotations
 
+import math
+import time
 from typing import Callable
 
 import torch
 
 from engine.backend import ExactBackend
 from engine.counters import Counters
-from engine.kv_cache import CacheManager
+from engine.kv_cache import CacheManager, PrefixStore
+from engine.runner import PREFILL_CHUNK
 from engine.runtime import get_runtime
-from engine.scheduler import Policy
+from engine.scheduler import Costs, TwoClock
 
 
 class LiveRequest:
@@ -29,52 +34,124 @@ class LiveRequest:
         self.prompt = torch.tensor(self.prompt_ids, dtype=torch.long, device=device)
         self.prefilled = 0
         self.tokens: list[int] = []
-        self.cache = None  # KVCache, set on admission
+        self.first_step = -1  # step index of the first token
+        self.cache = None  # KVCache, set on first admission
+        self.reused = 0  # prompt positions copied from the prefix store
 
     @property
     def done(self) -> bool:
         return len(self.tokens) >= self.output_tokens
 
+    @property
+    def chunks_left(self) -> int:
+        return math.ceil((len(self.prompt_ids) - self.prefilled) / PREFILL_CHUNK)
+
 
 class Engine:
-    def __init__(self, context, policy: Policy):
+    def __init__(self, context, policy: TwoClock, prefix_reuse: bool = True, prefix_store_mib: float = 1536.0):
         self.max_active = context.max_active
         self.runtime = get_runtime(context.target, context.max_active)
         self.backend = ExactBackend(self.runtime)
         self.kv = CacheManager(self.runtime.fwd)
+        self.store = PrefixStore(int(prefix_store_mib * 2**20)) if prefix_reuse else None
         self.policy = policy
-        self.queue: list[LiveRequest] = []  # arrived, not admitted (no KV yet), arrival order
-        self.active: list[LiveRequest] = []
+        self.costs = Costs(context.max_active)
+        self.cuda = self.runtime.cuda
+        self.queue: list[LiveRequest] = []  # arrived, never admitted (no KV yet), arrival order
+        self.paused: list[LiveRequest] = []  # hold KV, no slot, pause order
+        self.active: list[LiveRequest] = []  # hold a slot, admission order
+        self.step_index = 0
         self.counters = Counters()
 
     def _commit(self, req: LiveRequest, token: int, emit: Callable[[str, int], None]) -> None:
+        if not req.tokens:
+            req.first_step = self.step_index
         req.tokens.append(token)
         emit(req.request_id, token)
 
+    def _admit(self, req: LiveRequest, emit) -> int:
+        """Give `req` a slot. New requests get KV and, if possible, a stored prefix. Returns tokens emitted."""
+        self.active.append(req)
+        if req.cache is not None:  # resuming a paused request
+            return 0
+        req.cache = self.kv.allocate(req.request_id, len(req.prompt_ids) + req.output_tokens)
+        return self._reuse(req, emit)
+
+    def _reuse(self, req: LiveRequest, emit) -> int:
+        """Extend `req`'s prefill from the prefix store if a longer prefix is stored. Checked at admission and
+        before every chunk, so requests admitted together still reuse what an earlier one computes first.
+        Returns tokens emitted (1 if the whole prompt was stored: its first token is the stored boundary token)."""
+        if self.store is None or req.tokens:
+            return 0
+        hit = self.store.lookup(req.prompt_ids, PREFILL_CHUNK)
+        if hit is None or hit[1] <= req.prefilled:
+            return 0
+        src, end, token = hit
+        self.backend.copy_prefix(req.cache, src, end)
+        self._reused_now += end - req.prefilled
+        req.reused += end - req.prefilled
+        req.prefilled = end
+        if token is None:
+            return 0
+        self._commit(req, int(token), emit)
+        return 1
+
+    def _sync(self) -> None:
+        if self.cuda:
+            torch.cuda.synchronize(self.runtime.fwd.device)
+
     def step(self, arrivals: list[dict], emit: Callable[[str, int], None]) -> None:
         start = self.counters.now_ms()
+        emitted = 0
+        paused_now = 0
+        self._reused_now = 0
         with torch.inference_mode():
             self.queue.extend(LiveRequest(r, self.runtime.fwd.device) for r in arrivals)
-        plan = self.policy.plan(self)
-        emitted = 0
-        with torch.inference_mode():
-            admitted = {id(r) for r in plan.admit}
-            self.queue = [r for r in self.queue if id(r) not in admitted]
-            for live in plan.admit:
-                live.cache = self.kv.allocate(live.request_id, len(live.prompt_ids) + live.output_tokens)
-                self.active.append(live)
+            admit = self.policy.admit(self)
+            chosen = {id(r) for r in admit}
+            self.queue = [r for r in self.queue if id(r) not in chosen]
+            self.paused = [r for r in self.paused if id(r) not in chosen]
+            for req in admit:
+                emitted += self._admit(req, emit)
+            plan = self.policy.work(self)
+
+            t0 = time.perf_counter()
             for req, token in self.backend.decode(plan.decode):
                 self._commit(req, token, emit)
                 emitted += 1
+            if plan.decode:
+                self.costs.observe_decode(len(plan.decode), (time.perf_counter() - t0) * 1000)
+
             for req in plan.prefill:
-                token = self.backend.prefill_chunk(req)
+                if req.tokens or req not in self.active:
+                    continue  # prefill already finished (whole prompt reused, or paused)
+                emitted += self._reuse(req, emit)
+                if req.tokens:
+                    continue
+                t0 = time.perf_counter()
+                token, boundary = self.backend.prefill_chunk(req)
+                if self.store is not None:
+                    self.store.register(req.request_id, req.cache, req.prompt_ids, req.prefilled, boundary)
                 if token is not None:
                     self._commit(req, token, emit)
                     emitted += 1
+                    if not req.done and self.policy.should_yield(self):
+                        self.active.remove(req)
+                        self.paused.append(req)
+                        paused_now += 1
+                else:
+                    self._sync()  # the final chunk synchronized through int(); time the others honestly
+                self.costs.observe_chunk((time.perf_counter() - t0) * 1000)
+
         for req in [r for r in self.active if r.done]:
+            if self.store is not None:
+                self.store.retire(req.request_id)  # keep its prompt KV for reuse (bounded LRU)
             self.kv.release(req.request_id)
             req.cache = None
         self.active = [r for r in self.active if not r.done]
         self.counters.record(start_ms=start, duration_ms=self.counters.now_ms() - start, decodes=len(plan.decode),
-                             prefill_chunks=len(plan.prefill), admitted=len(plan.admit), queued=len(self.queue),
-                             active=len(self.active), emitted=emitted)
+                             prefill_chunks=len(plan.prefill), admitted=len(admit), queued=len(self.queue),
+                             active=len(self.active), emitted=emitted, paused=paused_now,
+                             reused_tokens=self._reused_now, paused_total=len(self.paused),
+                             retained_mib=self.store.retained_bytes() / 2**20 if self.store is not None else 0.0)
+        self.step_index += 1

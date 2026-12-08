@@ -15,8 +15,12 @@ class StepRecord:
     prefill_chunks: int
     admitted: int
     queued: int  # still waiting after admission
-    active: int  # live after the step
+    active: int  # holding a slot after the step
     emitted: int
+    paused: int = 0  # requests that yielded their slot in this step
+    reused_tokens: int = 0  # prompt positions copied from the prefix store in this step
+    paused_total: int = 0  # requests holding KV without a slot after the step
+    retained_mib: float = 0.0  # completed requests' KV kept for prefix reuse
 
 
 class Counters:

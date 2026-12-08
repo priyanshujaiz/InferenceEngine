@@ -7,6 +7,8 @@ import torch
 
 import submission
 from engine.baseline import BaselineEngine
+from engine.engine import Engine
+from engine.scheduler import TwoClock
 from engine.oracle import oracle_for_requests
 from engine.runtime import get_runtime
 from harness.driver import replay
@@ -39,7 +41,7 @@ def test_per_step_emits_identical_to_baseline(seed):
     requests = random_trace(seed)
     schedule = by_step(requests, [0, 0, 0, 1, 3, 7, 20])
     total = 400
-    ours = run_steps(submission.make_engine(ctx, "optimized"), schedule, total)
+    ours = run_steps(Engine(ctx, TwoClock(), prefix_reuse=False), schedule, total)  # all switches off
     ref = run_steps(BaselineEngine(ctx), schedule, total)
     assert ours == ref
     assert sum(len(s) for s in ours) == sum(r["output_tokens"] for r in requests)
@@ -105,7 +107,7 @@ def test_make_engine_isolation():
 
 def test_new_kv_is_zero_filled_and_fixed_capacity():
     ctx = tiny_context()
-    engine = submission.make_engine(ctx, "optimized")
+    engine = Engine(ctx, TwoClock())  # one chunk per step
     engine.step([{"request_id": "a", "arrival_ms": 0, "prompt_ids": [3] * 200, "output_tokens": 5}], lambda *_: None)
     cache = engine.kv.get("a")
     assert cache.capacity == 205 and cache.length == 128
@@ -119,3 +121,81 @@ def test_new_kv_is_zero_filled_and_fixed_capacity():
 def test_unknown_variant_rejected():
     with pytest.raises(ValueError):
         submission.make_engine(tiny_context(), "fast")
+
+
+# ---- Phase 4: prefix reuse, yield, budget ---------------------------------------------------------------------
+
+def reuse_trace(seed=7):
+    """Repeats (also after the original completed), aligned and unaligned shared prefixes, near matches."""
+    rng = random.Random(seed)
+    a, b, c = ([rng.randrange(151_000) for _ in range(n)] for n in (300, 256, 129))
+    reqs = [("r0", 0, a, 3), ("r1", 0, b, 20), ("r2", 0, c, 2),
+            ("r3", 0, list(a), 4),  # exact repeat while the original is live
+            ("r4", 0, a[:256] + [5, 6, 7], 3),  # aligned shared prefix (256), new tail
+            ("r5", 0, a[:200], 3),  # shared but unaligned: only 128 reusable
+            ("r6", 0, b[:128], 3),  # whole prompt = aligned prefix of a longer one: first token from the boundary
+            ("r7", 0, c[:128] + [c[128] ^ 1], 3),  # near match
+            ("r8", 0, list(c), 3)]  # repeat of r2 (r2 finishes early)
+    return [{"request_id": i, "arrival_ms": t, "prompt_ids": p, "output_tokens": o} for i, t, p, o in reqs]
+
+
+@pytest.mark.parametrize("policy", [dict(), dict(budget_ms=120, force_every=2), dict(yield_first=True),
+                                    dict(budget_ms=60, force_every=3, yield_first=True)])
+def test_policies_with_prefix_reuse_exact(policy):
+    ctx = tiny_context()
+    requests = reuse_trace()
+    engine = Engine(ctx, TwoClock(**policy))
+    trial = replay(engine, requests)
+    assert trial.ok, trial.error
+    assert trial.token_ids == oracle_for_requests(ctx.target, "cpu", requests)
+    reused = sum(s.reused_tokens for s in engine.counters.steps)
+    assert reused >= 300 + 256 + 128 + 128 + 128  # r3, r4, r5, r6 (whole), r7 at least
+    assert engine.active == [] and engine.paused == [] and len(engine.kv) == 0
+
+
+def test_repeat_after_completion_uses_retained_kv():
+    ctx = tiny_context()
+    rng = random.Random(3)
+    p = [rng.randrange(151_000) for _ in range(256)]
+    engine = Engine(ctx, TwoClock())
+    log = run_steps(engine, {0: [{"request_id": "a", "arrival_ms": 0, "prompt_ids": p, "output_tokens": 2}]}, 4)
+    assert len(engine.active) == 0 and engine.store.retained_bytes() > 0
+    emitted = []
+    engine.step([{"request_id": "b", "arrival_ms": 0, "prompt_ids": list(p), "output_tokens": 2}],
+                lambda rid, tok: emitted.append(tok))
+    assert emitted == [log[1][0][1]]  # first token straight from the stored boundary, same as a's
+    assert engine.counters.steps[-1].reused_tokens == 256 and engine.counters.steps[-1].prefill_chunks == 0
+
+
+def test_prefix_store_is_bounded_and_fresh_per_engine():
+    ctx = tiny_context()
+    rng = random.Random(4)
+    reqs = [{"request_id": f"q{i}", "arrival_ms": 0, "prompt_ids": [rng.randrange(151_000) for _ in range(128)],
+             "output_tokens": 1} for i in range(6)]
+    engine = Engine(ctx, TwoClock(), prefix_store_mib=0.0)  # retain nothing after completion
+    assert replay(engine, reqs).ok
+    assert engine.store.retained_bytes() == 0 and len(engine.store) == 0
+    first = submission.make_engine(ctx, "optimized")
+    assert replay(first, reqs).ok and len(first.store) > 0
+    second = submission.make_engine(ctx, "optimized")
+    assert second.store is not first.store and len(second.store) == 0
+
+
+def test_yield_pauses_and_resumes():
+    ctx = tiny_context()
+    rng = random.Random(6)
+    reqs = [{"request_id": f"y{i}", "arrival_ms": 0, "prompt_ids": [rng.randrange(151_000) for _ in range(64)],
+             "output_tokens": 5} for i in range(12)]
+    engine = Engine(ctx, TwoClock(yield_first=True), prefix_reuse=False)
+    trial = replay(engine, reqs)
+    assert trial.ok, trial.error
+    assert trial.token_ids == oracle_for_requests(ctx.target, "cpu", reqs)
+    assert sum(s.paused for s in engine.counters.steps) >= 4  # the first ones yielded to the 4 waiting
+    assert max(s.active for s in engine.counters.steps) <= ctx.max_active
+
+
+def test_variants_differ_in_one_mechanism():
+    from engine.config import settings
+    opt, abl = settings("optimized"), settings("ablation")
+    differing = {k for k in opt if opt[k] != abl[k]}
+    assert differing and differing <= {"budget_ms", "force_every", "yield_first"}

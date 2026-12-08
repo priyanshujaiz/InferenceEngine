@@ -35,16 +35,30 @@ class ExactBackend:
         self.rt = runtime
         self.fwd = runtime.fwd
 
-    def prefill_chunk(self, seq: Sequence) -> int | None:
-        """Run the next prompt chunk of `seq` (up to 128 tokens). Returns the first output token after the final
-        chunk, else None."""
+    def prefill_chunk(self, seq: Sequence) -> tuple[int | None, torch.Tensor]:
+        """Run the next prompt chunk of `seq` (up to 128 tokens). Returns (first output token after the final chunk
+        else None, the boundary token as a device tensor: argmax of this chunk's last-row logits, for the prefix
+        store)."""
         n = seq.prompt.numel()
         if seq.prefilled >= n:
             raise RuntimeError("prefill already finished")
         end = min(seq.prefilled + PREFILL_CHUNK, n)
         logits = self.fwd.forward(seq.prompt[seq.prefilled:end], seq.cache)
         seq.prefilled = end
-        return int(torch.argmax(logits)) if end == n else None
+        boundary = torch.argmax(logits)
+        return (int(boundary) if end == n else None), boundary
+
+    @staticmethod
+    def copy_prefix(dst: KVCache, src: KVCache, end: int) -> None:
+        """Extend `dst` (holding the first dst.length prompt positions) to `end` positions by copying them from `src`,
+        which holds the same prompt prefix (exact prefix reuse)."""
+        start = dst.length
+        if not start < end <= min(src.length, dst.capacity):
+            raise ValueError("invalid prefix copy")
+        for i in range(len(dst.k)):
+            dst.k[i][:, :, start:end] = src.k[i][:, :, start:end]
+            dst.v[i][:, :, start:end] = src.v[i][:, :, start:end]
+        dst.length = end
 
     def decode(self, seqs: list[Sequence]) -> Iterator[tuple[Sequence, int]]:
         """Decode one token for each sequence (feeding its last committed token), concurrently. Yields

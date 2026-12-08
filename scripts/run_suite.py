@@ -39,6 +39,31 @@ def score(base: dict, var: dict, pressure: bool) -> dict:
     return {**out, "ratio": ratio, "points": 0.0 if out["guard"] else 20 * min(1.0, ratio)}
 
 
+def apply_overrides(pairs: list[str]) -> dict:
+    """Apply --set overrides to engine.config and return the resulting settings."""
+    from engine import config
+
+    for pair in pairs:
+        key, value = pair.split("=", 1)
+        variant, field = key.split(".", 1)
+        table = {"optimized": config.OPTIMIZED, "ablation": config.ABLATION}[variant]
+        if field not in table:
+            raise SystemExit(f"unknown setting {field!r}")
+        table[field] = None if value.lower() == "none" else (
+            value.lower() == "true" if value.lower() in ("true", "false") else type_of(table, field, value))
+    print(f"config: optimized={config.OPTIMIZED} ablation={config.ABLATION}", flush=True)
+    return {"optimized": dict(config.OPTIMIZED), "ablation": dict(config.ABLATION)}
+
+
+def type_of(table: dict, field: str, value: str):
+    current = table[field]
+    if isinstance(current, bool):
+        return value.lower() == "true"
+    if isinstance(current, int):
+        return int(value)
+    return float(value)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--variants", nargs="+", default=list(VARIANTS), choices=VARIANTS)
@@ -47,7 +72,10 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=Path("results/runs/suite.json"))
     ap.add_argument("--oracle-cache", type=Path, default=Path(".cache/oracle"))
     ap.add_argument("--tiny", action="store_true", help="CPU tiny model (logic check only)")
+    ap.add_argument("--set", nargs="*", default=[], metavar="VARIANT.FIELD=VALUE",
+                    help="override engine/config.py, e.g. optimized.budget_ms=140 ablation.yield_first=true")
     args = ap.parse_args()
+    overrides = apply_overrides(args.set)
 
     if args.tiny:
         from harness.tiny import tiny_context
@@ -61,7 +89,7 @@ def main() -> int:
     traces = suite()
     if args.only:
         traces = {k: v for k, v in traces.items() if k in args.only}
-    results: dict = {"environment": env, "trials": args.trials, "traces": {}}
+    results: dict = {"environment": env, "trials": args.trials, "config": overrides, "traces": {}}
     all_exact = True
     t_start = time.perf_counter()
     for name, (pressure, requests) in traces.items():
