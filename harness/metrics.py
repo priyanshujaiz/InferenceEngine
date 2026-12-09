@@ -27,6 +27,30 @@ def worst_gap_ms(trial: Trial, request_id: str) -> float:
     return max(b - a for a, b in zip(c, c[1:]))
 
 
+def explain_worst_gap(trial: Trial, request_id: str) -> dict:
+    """Where `request_id`'s worst gap happened: the two commits, the steps that hold them, the host time between
+    steps, and the engine's counters for those steps (if recorded). For diagnosing a long gap."""
+    c = trial.commit_ms[request_id]
+    i = max(range(1, len(c)), key=lambda k: c[k] - c[k - 1])
+    a, b = c[i - 1], c[i]
+
+    def step_of(t: float) -> int | None:
+        return next((k for k, (s, e) in enumerate(trial.step_ms) if s <= t <= e), None)
+
+    sa, sb = step_of(a), step_of(b)
+    out = {"gap_ms": b - a, "token_index": i, "from_ms": a, "to_ms": b, "from_step": sa, "to_step": sb}
+    if sa is not None and sb is not None:
+        out["steps"] = []
+        for k in range(sa, sb + 1):
+            s, e = trial.step_ms[k]
+            row = {"index": k, "start_ms": s, "duration_ms": e - s,
+                   "between_ms": s - trial.step_ms[k - 1][1] if k else 0.0}
+            if trial.engine_steps and k < len(trial.engine_steps):
+                row["engine"] = trial.engine_steps[k]
+            out["steps"].append(row)
+    return out
+
+
 def makespan_ms(trial: Trial) -> float:
     last = max(c[-1] for c in trial.commit_ms.values() if c)
     return last - min(trial.scheduled_arrival_ms.values())

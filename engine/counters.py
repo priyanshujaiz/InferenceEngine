@@ -21,6 +21,11 @@ class StepRecord:
     reused_tokens: int = 0  # prompt positions copied from the prefix store in this step
     paused_total: int = 0  # requests holding KV without a slot after the step
     retained_mib: float = 0.0  # completed requests' KV kept for prefix reuse
+    # host time per phase (ms). Prefix copies are asynchronous, so their GPU time lands in the next phase that waits.
+    admit_ms: float = 0.0  # policy.admit + KV allocation + prefix reuse at admission
+    decode_ms: float = 0.0  # concurrent decodes, until the last token is host-ready
+    prefill_ms: float = 0.0  # prefill chunks (incl. reuse before a chunk and prefix-store registration)
+    retire_ms: float = 0.0  # releasing finished requests
 
 
 class Counters:

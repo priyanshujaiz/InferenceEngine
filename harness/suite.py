@@ -1,4 +1,4 @@
-"""Fixed real-engine evaluation suite: 10 Burst + 10 Pressure traces inside the official envelope.
+"""Fixed real-engine evaluation suite: 12 Burst + 10 Pressure traces (+ the public pair) inside the official envelope.
 
 Hand-specified hard cases plus seeded synthetic traces (harness/workloads.py). Deterministic: the same suite every
 run, so results are comparable across changes. Used for exactness checks, tuning (by worst-case ratio) and
@@ -44,6 +44,10 @@ def _burst_cases() -> dict[str, list[dict]]:
              _req(6, 2700, base[1][:299] + [base[1][299] ^ 1], 24), _req(7, 2800, base[3][:128], 24),
              _req(8, 2900, list(base[2]), 1)]
     cases["b_repeat_after_done"] = reqs
+    # a single request with a short, non-aligned prompt: TTFT is one small prefill forward
+    cases["b_single"] = [_req(0, 0, _tokens(rng, 45), 16)]
+    # maximum load: 24 simultaneous 768-token prompts × 64 outputs (90 s deadline, makespan guard, peak memory)
+    cases["b_max_load"] = [_req(i, 0, _tokens(rng, 768), 64) for i in range(24)]
     for s in range(5):
         cases[f"b_syn{s}"] = burst_trace(1000 + s)
     return cases
@@ -78,9 +82,14 @@ def _pressure_cases() -> dict[str, list[dict]]:
     return cases
 
 
-def suite() -> dict[str, tuple[bool, list[dict]]]:
-    """name -> (pressure, requests), in a fixed order."""
-    out = {name: (False, reqs) for name, reqs in _burst_cases().items()}
+def suite(public_inputs: dict | None = None) -> dict[str, tuple[bool, list[dict]]]:
+    """name -> (pressure, requests), in a fixed order. With the tokenized public inputs, the public pair is
+    included first (pub_burst, pub_pressure) so the scorecard shows them beside the hard cases."""
+    out = {}
+    if public_inputs is not None:
+        out["pub_burst"] = (False, public_inputs["burst"])
+        out["pub_pressure"] = (True, public_inputs["pressure"])
+    out.update({name: (False, reqs) for name, reqs in _burst_cases().items()})
     out.update({name: (True, reqs) for name, reqs in _pressure_cases().items()})
     for name, (pressure, reqs) in out.items():
         validate_trace(reqs, pressure)

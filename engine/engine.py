@@ -116,11 +116,14 @@ class Engine:
             plan = self.policy.work(self)
 
             t0 = time.perf_counter()
+            admit_ms = self.counters.now_ms() - start
             for req, token in self.backend.decode(plan.decode):
                 self._commit(req, token, emit)
                 emitted += 1
+            decode_ms = (time.perf_counter() - t0) * 1000
             if plan.decode:
-                self.costs.observe_decode(len(plan.decode), (time.perf_counter() - t0) * 1000)
+                self.costs.observe_decode(len(plan.decode), decode_ms)
+            t_prefill = time.perf_counter()
 
             for req in plan.prefill:
                 if req.tokens or req not in self.active:
@@ -142,16 +145,20 @@ class Engine:
                 else:
                     self._sync()  # the final chunk synchronized through int(); time the others honestly
                 self.costs.observe_chunk((time.perf_counter() - t0) * 1000)
+            prefill_ms = (time.perf_counter() - t_prefill) * 1000
 
+        t_retire = time.perf_counter()
         for req in [r for r in self.active if r.done]:
             if self.store is not None:
                 self.store.retire(req.request_id)  # keep its prompt KV for reuse (bounded LRU)
             self.kv.release(req.request_id)
             req.cache = None
         self.active = [r for r in self.active if not r.done]
+        retire_ms = (time.perf_counter() - t_retire) * 1000
         self.counters.record(start_ms=start, duration_ms=self.counters.now_ms() - start, decodes=len(plan.decode),
                              prefill_chunks=len(plan.prefill), admitted=len(admit), queued=len(self.queue),
                              active=len(self.active), emitted=emitted, paused=paused_now,
                              reused_tokens=self._reused_now, paused_total=len(self.paused),
-                             retained_mib=self.store.retained_bytes() / 2**20 if self.store is not None else 0.0)
+                             retained_mib=self.store.retained_bytes() / 2**20 if self.store is not None else 0.0,
+                             admit_ms=admit_ms, decode_ms=decode_ms, prefill_ms=prefill_ms, retire_ms=retire_ms)
         self.step_index += 1

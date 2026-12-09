@@ -39,6 +39,8 @@ class Trial:
     commit_ms: dict[str, list[float]] = field(default_factory=dict)
     peak_allocated_mib: float | None = None
     steps: int = 0
+    step_ms: list[tuple[float, float]] = field(default_factory=list)  # (start, end) of every step, replay clock
+    engine_steps: list[dict] | None = None  # the engine's own per-step counters, if it keeps them
     trigger_ms: float | None = None
     error: str | None = None
 
@@ -140,7 +142,9 @@ def replay(
                     }
                 )
             step_commits.clear()
+            t0 = now_ms()
             engine.step(arrivals, emit)
+            trial.step_ms.append((t0, now_ms()))
             trial.steps += 1
     except (ContractViolation, TimeoutError) as exc:
         trial.error = f"{type(exc).__name__}: {exc}"
@@ -166,6 +170,9 @@ def timed_replay(make_engine: Callable[[], object], requests: list[dict], *, pre
         torch.cuda.synchronize()
         torch.cuda.reset_peak_memory_stats()
     trial = replay(engine, requests, pressure=pressure)
+    counters = getattr(engine, "counters", None)
+    if counters is not None:
+        trial.engine_steps = counters.to_json()
     if cuda:
         torch.cuda.synchronize()
         trial.peak_allocated_mib = torch.cuda.max_memory_allocated() / 2**20

@@ -1,12 +1,16 @@
 """Run the fixed real-engine suite (harness/suite.py): baseline, ablation and optimized on every trace.
 
-Per trace and variant: warmup, timed replay with a fresh engine (N trials), exactness against the oracle (cached on
+Per trace: N trials, each running every variant in turn (interleaved, so they share the GPU's thermal state);
+per run: warmup, timed replay with a fresh engine, exactness against the oracle (cached on
 disk), the judge's primary metric (Burst: p95 TTFT; Pressure: p95 steady worst gap), makespan and Pressure TTFT.
 Each non-baseline variant is scored like the judge: ratio B / 2T, points 20 × min(1, ratio), zero if inexact or a
 guard fails (makespan ≤ 125 % baseline; Pressure TTFT ≤ 125 % baseline). The summary reports mean points and the
-worst-case ratio per family, which is what parameters are chosen by. Rerun after every change.
+worst-case ratio per family, which is what parameters are chosen by, and flags traces where optimized's median is
+more than 10 % worse than the ablation's ("worse beyond noise"). Pressure runs record, per steady stream, the steps
+behind its worst gap (host times and engine counters). Rerun after every change.
 
-    python -m scripts.run_suite [--variants baseline ablation optimized] [--trials 1] [--only b_len1 p_repeats]
+    python -m scripts.run_suite [--variants baseline ablation optimized] [--trials 3] [--only p_syn3 p_repeats]
+        [--inputs public-inputs.json]
 """
 
 from __future__ import annotations
@@ -19,7 +23,7 @@ import time
 from pathlib import Path
 
 from harness.driver import timed_replay
-from harness.metrics import summarize_trial, summarize_variant
+from harness.metrics import explain_worst_gap, summarize_trial, summarize_variant
 from harness.suite import suite
 from scripts.run_practice import engine_factory, load_oracle
 
@@ -64,11 +68,26 @@ def type_of(table: dict, field: str, value: str):
     return float(value)
 
 
+def diagnose(trial, steady: list[str]) -> dict:
+    """Per steady stream: where its worst gap happened (steps, host time between steps, engine counters)."""
+    return {rid: explain_worst_gap(trial, rid) for rid in steady if len(trial.commit_ms.get(rid, [])) >= 2}
+
+
+def noise_check(row: dict, key: str) -> dict | None:
+    """'Worse beyond noise' (PHASES.md D4): optimized's median metric more than 10 % worse than the ablation's."""
+    v = row["variants"]
+    if "optimized" not in v or "ablation" not in v or key not in v["optimized"] or key not in v["ablation"]:
+        return None
+    rel = v["optimized"][key] / max(v["ablation"][key], 0.001)
+    return {"optimized_over_ablation": rel, "worse_beyond_noise": rel > 1.10}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--variants", nargs="+", default=list(VARIANTS), choices=VARIANTS)
     ap.add_argument("--trials", type=int, default=1)
     ap.add_argument("--only", nargs="*", help="run only these trace names")
+    ap.add_argument("--inputs", type=Path, help="tokenized public inputs: adds pub_burst and pub_pressure")
     ap.add_argument("--out", type=Path, default=Path("results/runs/suite.json"))
     ap.add_argument("--oracle-cache", type=Path, default=Path(".cache/oracle"))
     ap.add_argument("--tiny", action="store_true", help="CPU tiny model (logic check only)")
@@ -86,44 +105,55 @@ def main() -> int:
         env = environment()
     print(json.dumps(env), flush=True)
 
-    traces = suite()
+    public = json.loads(args.inputs.read_text(encoding="utf-8")) if args.inputs else None
+    traces = suite(public)
     if args.only:
+        unknown = set(args.only) - set(traces)
+        if unknown:
+            raise SystemExit(f"unknown traces: {sorted(unknown)}")
         traces = {k: v for k, v in traces.items() if k in args.only}
     results: dict = {"environment": env, "trials": args.trials, "config": overrides, "traces": {}}
     all_exact = True
     t_start = time.perf_counter()
     for name, (pressure, requests) in traces.items():
         steady = [r["request_id"] for r in requests if r.get("steady")] if pressure else None
+        key = "median_p95_worst_gap_ms" if pressure else "median_p95_ttft_ms"
         t0 = time.perf_counter()
         oracle = load_oracle(context, requests, args.oracle_cache, tag)
         row = {"pressure": pressure, "requests": len(requests), "oracle_s": time.perf_counter() - t0, "variants": {}}
-        for variant in args.variants:
-            make = engine_factory(context, variant)
-            summaries = []
-            for _ in range(args.trials):
-                trial = timed_replay(make, requests, pressure=pressure, device=context.device)
+        makers = {v: engine_factory(context, v) for v in args.variants}
+        summaries: dict = {v: [] for v in args.variants}
+        for i in range(args.trials):  # variants interleaved within each trial (D4: same thermal state)
+            for variant in args.variants:
+                trial = timed_replay(makers[variant], requests, pressure=pressure, device=context.device)
                 s = summarize_trial(trial, oracle, steady)
                 s["steps"] = trial.steps
-                summaries.append(s)
-            agg = summarize_variant(summaries)
-            agg["trial_summaries"] = summaries
+                if pressure and trial.ok:
+                    s["worst_gap"] = diagnose(trial, steady)
+                s["step_ms"] = trial.step_ms
+                s["engine_steps"] = trial.engine_steps
+                summaries[variant].append(s)
+                metric = s.get("p95_worst_gap_ms" if pressure else "p95_ttft_ms")
+                print(f"{name:<22} {variant:<9} trial {i + 1}: exact={s['exact_fraction']:.3f}"
+                      f" {'gap' if pressure else 'ttft'}={metric if metric is None else round(metric, 1)}"
+                      f" makespan={s.get('makespan_ms', float('nan')):,.0f}"
+                      f" ttft={s.get('p95_ttft_ms', float('nan')):,.0f}"
+                      + ("" if trial.ok else f" ERROR={trial.error}"), flush=True)
+        for variant in args.variants:
+            agg = summarize_variant(summaries[variant])
+            agg["trial_summaries"] = summaries[variant]
             row["variants"][variant] = agg
-            exact = agg["all_ok"] and agg["min_exact_fraction"] == 1.0
-            all_exact &= exact
-            metric = agg.get("median_p95_worst_gap_ms" if pressure else "median_p95_ttft_ms")
-            print(f"{name:<22} {variant:<9} exact={agg['min_exact_fraction']:.3f}"
-                  f" {'gap' if pressure else 'ttft'}={metric if metric is None else round(metric, 1)}"
-                  f" makespan={agg.get('median_makespan_ms', float('nan')):,.0f}"
-                  f" ttft={agg.get('median_p95_ttft_ms', float('nan')):,.0f}"
-                  + ("" if agg["all_ok"] else f" ERROR={summaries[0]['error']}"), flush=True)
+            all_exact &= agg["all_ok"] and agg["min_exact_fraction"] == 1.0
         if "baseline" in row["variants"]:
             for variant in args.variants:
                 if variant != "baseline":
                     row["variants"][variant]["score"] = score(row["variants"]["baseline"], row["variants"][variant],
                                                               pressure)
+        row["noise_check"] = noise_check(row, key)
         results["traces"][name] = row
 
-    print(f"\n{'trace':<22} " + " ".join(f"{v:>18}" for v in args.variants if v != "baseline") + "   (ratio B/2T, points)")
+    print(f"\n{'trace':<22} " + " ".join(f"{v:>18}" for v in args.variants if v != "baseline")
+          + "   (ratio B/2T of medians, points)")
     fams: dict = {}
     for name, row in results["traces"].items():
         cells = []
@@ -135,6 +165,9 @@ def main() -> int:
             flag = "" if sc["exact"] else " INEXACT"
             flag += f" GUARD:{sc['guard']}" if sc["guard"] else ""
             cells.append(f"{sc['ratio']:6.2f} {sc['points']:5.1f}{flag:>7}")
+        nc = row.get("noise_check")
+        if nc and nc["worse_beyond_noise"]:
+            cells.append(f"  optimized {nc['optimized_over_ablation']:.2f}x ablation: WORSE BEYOND NOISE")
         if cells:
             print(f"{name:<22} " + " ".join(f"{c:>18}" for c in cells))
     summary = {}
@@ -150,7 +183,7 @@ def main() -> int:
         print(f"{k:<20} mean points {s['mean_points']:5.2f}  worst ratio {s['worst_ratio']:.2f}"
               f"  inexact {s['inexact']}  guard failures {s['guard_failures']}")
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(results, indent=1))
+    args.out.write_text(json.dumps(results))
     print(f"\nwrote {args.out} in {time.perf_counter() - t_start:.0f} s")
     print("SUITE ALL EXACT" if all_exact else "SUITE NOT EXACT")
     return 0 if all_exact else 1
