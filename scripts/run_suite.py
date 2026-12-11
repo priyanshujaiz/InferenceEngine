@@ -7,7 +7,8 @@ Each non-baseline variant is scored like the judge: ratio B / 2T, points 20 × m
 guard fails (makespan ≤ 125 % baseline; Pressure TTFT ≤ 125 % baseline). The summary reports mean points and the
 worst-case ratio per family, which is what parameters are chosen by, and flags traces where optimized's median is
 more than 10 % worse than the ablation's ("worse beyond noise"). Pressure runs record, per steady stream, the steps
-behind its worst gap (host times and engine counters). Rerun after every change.
+behind its worst gap (host times and engine counters). The JSON is rewritten after every trace
+("complete": false until the end), so a stopped run keeps the traces it finished. Rerun after every change.
 
     python -m scripts.run_suite [--variants baseline ablation optimized] [--trials 3] [--only p_syn3 p_repeats]
         [--inputs public-inputs.json]
@@ -68,6 +69,14 @@ def type_of(table: dict, field: str, value: str):
     return float(value)
 
 
+def save(results: dict, out: Path) -> None:
+    """Write the results so far (atomically: a stopped run never leaves a half-written file)."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.name + ".tmp")
+    tmp.write_text(json.dumps(results))
+    tmp.replace(out)
+
+
 def diagnose(trial, steady: list[str]) -> dict:
     """Per steady stream: where its worst gap happened (steps, host time between steps, engine counters)."""
     return {rid: explain_worst_gap(trial, rid) for rid in steady if len(trial.commit_ms.get(rid, [])) >= 2}
@@ -112,7 +121,8 @@ def main() -> int:
         if unknown:
             raise SystemExit(f"unknown traces: {sorted(unknown)}")
         traces = {k: v for k, v in traces.items() if k in args.only}
-    results: dict = {"environment": env, "trials": args.trials, "config": overrides, "traces": {}}
+    results: dict = {"environment": env, "trials": args.trials, "config": overrides, "complete": False,
+                     "traces": {}}
     all_exact = True
     t_start = time.perf_counter()
     for name, (pressure, requests) in traces.items():
@@ -151,6 +161,8 @@ def main() -> int:
                                                               pressure)
         row["noise_check"] = noise_check(row, key)
         results["traces"][name] = row
+        save(results, args.out)  # after every trace, so a stopped run keeps the finished traces
+        print(f"saved {len(results['traces'])}/{len(traces)} traces to {args.out}", flush=True)
 
     print(f"\n{'trace':<22} " + " ".join(f"{v:>18}" for v in args.variants if v != "baseline")
           + "   (ratio B/2T of medians, points)")
@@ -178,12 +190,12 @@ def main() -> int:
                                  "inexact": sum(not s["exact"] for s in scs),
                                  "guard_failures": sum(bool(s["guard"]) for s in scs)}
     results["summary"] = summary
+    results["complete"] = True
     print()
     for k, s in summary.items():
         print(f"{k:<20} mean points {s['mean_points']:5.2f}  worst ratio {s['worst_ratio']:.2f}"
               f"  inexact {s['inexact']}  guard failures {s['guard_failures']}")
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(results))
+    save(results, args.out)
     print(f"\nwrote {args.out} in {time.perf_counter() - t_start:.0f} s")
     print("SUITE ALL EXACT" if all_exact else "SUITE NOT EXACT")
     return 0 if all_exact else 1
