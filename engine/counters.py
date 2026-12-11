@@ -34,12 +34,16 @@ class Counters:
     def __init__(self):
         self.origin = time.perf_counter()
         self.steps: list[StepRecord] = []
+        self.requests: dict[str, dict] = {}  # per completed request: reuse and first-token step (for the report)
 
     def now_ms(self) -> float:
         return (time.perf_counter() - self.origin) * 1000.0
 
     def record(self, **fields) -> None:
         self.steps.append(StepRecord(**fields))
+
+    def finish_request(self, request_id: str, **fields) -> None:
+        self.requests[request_id] = fields
 
     def to_json(self) -> list[dict]:
         return [asdict(s) for s in self.steps]

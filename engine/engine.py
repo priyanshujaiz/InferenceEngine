@@ -53,6 +53,8 @@ class LiveRequest:
         self.decode_from = -1  # first step in which it may decode (the step after its first token)
         self.follow = None  # output reuse: (source's tokens, source's output_tokens, source's cache) while mirroring
         self.commit_step, self.step_commits = -1, 0
+        self.chunks_skipped = 0  # prompt chunks whose KV was copied instead of computed
+        self.output_reused = 0  # output tokens committed from an earlier identical prompt's output
 
     @property
     def done(self) -> bool:
@@ -116,6 +118,7 @@ class Engine:
         req.reused += end - req.prefilled
         req.prefilled = end
         self._skipped_now += before - req.chunks_left
+        req.chunks_skipped += before - req.chunks_left
         if token is None:
             return 0
         self._commit(req, int(token), emit)
@@ -141,6 +144,7 @@ class Engine:
             tokens, total, src = req.follow
             while not req.done and len(req.tokens) < len(tokens) and self._commits_now(req) < MAX_COMMITS:
                 self._commit(req, tokens[len(req.tokens)], emit)
+                req.output_reused += 1
                 emitted += 1
             if req.done:
                 req.follow = None
@@ -270,6 +274,9 @@ class Engine:
             if self.store is not None:
                 self.store.retire(req.request_id)  # keep its prompt KV for reuse (bounded LRU)
             self.kv.release(req.request_id)
+            self.counters.finish_request(req.request_id, prompt=len(req.prompt_ids), reused_tokens=req.reused,
+                                         chunks_skipped=req.chunks_skipped, output_reused=req.output_reused,
+                                         first_step=req.first_step, last_step=self.step_index)
             req.cache = None
         self.active = [r for r in self.active if not r.done]
         retire_ms = (time.perf_counter() - t_retire) * 1000

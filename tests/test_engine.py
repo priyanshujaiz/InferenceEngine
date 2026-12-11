@@ -231,6 +231,9 @@ def test_output_reuse_exact(overlap):
     assert max(s.count(rid) for s in per_step for rid in s) == 8  # C commits 8 known tokens in one step, not more
     # E: 11 of A's tokens, D: 11 then 18 decoded, B: 2, C: 11, H: 10, G: none beyond its first token, Q2: none known
     assert sum(s.output_reused for s in engine.counters.steps) == 11 + 11 + 2 + 11 + 10
+    per_request = {rid: rec["output_reused"] for rid, rec in engine.counters.requests.items()}
+    assert per_request == {"A": 0, "E": 11, "Q1": 0, "D": 11, "Q2": 0, "B": 2, "C": 11, "H": 10, "G": 0}
+    assert engine.counters.requests["C"]["chunks_skipped"] == 2 and engine.counters.requests["A"]["reused_tokens"] == 0
     assert {rid: len(t) for rid, t in got.items()} == {r["request_id"]: r["output_tokens"] for r in requests}
     assert engine.active == [] and len(engine.kv) == 0
 

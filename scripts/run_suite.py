@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 from harness.driver import timed_replay
-from harness.metrics import explain_worst_gap, summarize_trial, summarize_variant
+from harness.metrics import explain_worst_gap, summarize_trial, summarize_variant, ttft_ms
 from harness.suite import suite
 from scripts.run_practice import engine_factory, load_oracle
 
@@ -142,6 +142,10 @@ def main() -> int:
                     s["worst_gap"] = diagnose(trial, steady)
                 s["step_ms"] = trial.step_ms
                 s["engine_steps"] = trial.engine_steps
+                if trial.ok:  # per request: release time, TTFT and the engine's reuse record (report evidence)
+                    s["requests"] = {rid: {"arrival_ms": trial.scheduled_arrival_ms[rid], "ttft_ms": ttft,
+                                           **((trial.engine_requests or {}).get(rid, {}))}
+                                     for rid, ttft in ttft_ms(trial).items()}
                 summaries[variant].append(s)
                 metric = s.get("p95_worst_gap_ms" if pressure else "p95_ttft_ms")
                 print(f"{name:<22} {variant:<9} trial {i + 1}: exact={s['exact_fraction']:.3f}"

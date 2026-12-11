@@ -41,6 +41,7 @@ class Trial:
     steps: int = 0
     step_ms: list[tuple[float, float]] = field(default_factory=list)  # (start, end) of every step, replay clock
     engine_steps: list[dict] | None = None  # the engine's own per-step counters, if it keeps them
+    engine_requests: dict[str, dict] | None = None  # the engine's own per-request record (e.g. reuse), if it keeps one
     trigger_ms: float | None = None
     error: str | None = None
 
@@ -173,6 +174,7 @@ def timed_replay(make_engine: Callable[[], object], requests: list[dict], *, pre
     counters = getattr(engine, "counters", None)
     if counters is not None:
         trial.engine_steps = counters.to_json()
+        trial.engine_requests = dict(getattr(counters, "requests", {})) or None
     if cuda:
         torch.cuda.synchronize()
         trial.peak_allocated_mib = torch.cuda.max_memory_allocated() / 2**20
