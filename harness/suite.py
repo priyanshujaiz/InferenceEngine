@@ -1,4 +1,4 @@
-"""Fixed real-engine evaluation suite: 12 Burst + 10 Pressure traces (+ the public pair) inside the official envelope.
+"""Fixed real-engine evaluation suite: 13 Burst + 10 Pressure traces (+ the public pair) inside the official envelope.
 
 Hand-specified hard cases plus seeded synthetic traces (harness/workloads.py). Deterministic: the same suite every
 run, so results are comparable across changes. Used for exactness checks, tuning (by worst-case ratio) and
@@ -44,6 +44,12 @@ def _burst_cases() -> dict[str, list[dict]]:
              _req(6, 2700, base[1][:299] + [base[1][299] ^ 1], 24), _req(7, 2800, base[3][:128], 24),
              _req(8, 2900, list(base[2]), 1)]
     cases["b_repeat_after_done"] = reqs
+    # repeats while the original is still in prefill or decoding: equal, shorter and longer outputs, among other load
+    orig = _tokens(rng, 512)
+    reqs = [_req(0, 0, orig, 32), _req(1, 0, list(orig), 32)]
+    reqs += [_req(2 + i, 0, _tokens(rng, rng.randint(64, 768)), 24) for i in range(4)]
+    reqs += [_req(6, 150, list(orig), 64), _req(7, 150, list(orig), 4), _req(8, 400, list(orig), 40)]
+    cases["b_repeats_live"] = reqs
     # a single request with a short, non-aligned prompt: TTFT is one small prefill forward
     cases["b_single"] = [_req(0, 0, _tokens(rng, 45), 16)]
     # maximum load: 24 simultaneous 768-token prompts × 64 outputs (90 s deadline, makespan guard, peak memory)

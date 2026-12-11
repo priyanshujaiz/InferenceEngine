@@ -74,7 +74,10 @@ class TwoClock:
         return self.yield_first and bool(state.queue)
 
     def work(self, state: SchedulerState) -> StepPlan:
-        decode = [r for r in state.active if r.tokens and r.first_step < state.step_index]
+        # requests with a first token from an earlier step and tokens still to produce; repeats still committing an
+        # earlier request's output do not decode (and may have finished from it at the start of this step)
+        decode = [r for r in state.active
+                  if r.tokens and not r.done and r.follow is None and r.decode_from <= state.step_index]
         prefilling = [r for r in state.active if not r.tokens]
         chunks = []
         if self.budget_ms is None:

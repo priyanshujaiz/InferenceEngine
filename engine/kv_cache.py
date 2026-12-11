@@ -61,6 +61,12 @@ class PrefixStore:
     and the stored boundary token is its first output token). The KV of those positions was computed by the same
     chunk sequence as the oracle would compute it, so copying it is bit-identical (verified on the T4).
 
+    Output reuse: a request whose prompt was computed in full also registers its output token list (a live list that
+    grows while it decodes) under the whole prompt. A later request with the same prompt commits those tokens without
+    any forward, and, if it needs more, continues decoding from a copy of the source's KV (prompt + fed outputs).
+    Greedy output depends only on the prompt, and the source's tokens and KV are bit-identical to what the oracle
+    computes, so the repeat's output is too.
+
     Entries point at the source request's own cache, live or completed. Completed requests' caches are retained (LRU,
     bounded by `max_bytes`) so prompts repeated after the original finished are still covered. A new store is
     created for every engine (make_engine), so nothing crosses timed replays.
@@ -72,6 +78,8 @@ class PrefixStore:
         self._caches: dict[str, KVCache] = {}  # owner id -> cache (live or retained)
         self._retained: dict[str, int] = {}  # completed owners in LRU order -> bytes
         self._keys: dict[str, list[tuple]] = {}
+        self._outputs: dict[tuple, tuple[str, list[int], int]] = {}  # whole prompt -> (owner, tokens, output_tokens)
+        self._out_keys: dict[str, tuple] = {}
 
     def register(self, owner: str, cache: KVCache, prompt_ids: list[int], end: int, token) -> None:
         key = tuple(prompt_ids[:end])
@@ -80,6 +88,27 @@ class PrefixStore:
         self._entries[key] = (owner, end, token)
         self._caches[owner] = cache
         self._keys.setdefault(owner, []).append(key)
+
+    def register_output(self, owner: str, cache: KVCache, prompt_ids: list[int], tokens: list[int],
+                        total: int) -> None:
+        """`owner` has its first token and will decode the rest itself: its `tokens` list will hold its first `total`
+        greedy output tokens, and its cache the KV of the prompt and of every output token it feeds."""
+        key = tuple(prompt_ids)
+        if key in self._outputs:
+            return
+        self._outputs[key] = (owner, tokens, total)
+        self._out_keys[owner] = key
+        self._caches[owner] = cache
+
+    def lookup_output(self, prompt_ids: list[int]) -> tuple[list[int], int, KVCache] | None:
+        """(source's output tokens so far, its output_tokens, its cache) for an identical earlier prompt."""
+        hit = self._outputs.get(tuple(prompt_ids))
+        if hit is None:
+            return None
+        owner, tokens, total = hit
+        if owner in self._retained:
+            self._retained[owner] = self._retained.pop(owner)
+        return tokens, total, self._caches[owner]
 
     def lookup(self, prompt_ids: list[int], chunk: int) -> tuple[KVCache, int, object] | None:
         """Longest reusable prefix for this prompt: (source cache, end, boundary token or None)."""
@@ -104,6 +133,8 @@ class PrefixStore:
     def _drop(self, owner: str) -> None:
         for key in self._keys.pop(owner, []):
             del self._entries[key]
+        if owner in self._out_keys:
+            del self._outputs[self._out_keys.pop(owner)]
         del self._caches[owner]
         self._retained.pop(owner, None)
 

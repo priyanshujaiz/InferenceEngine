@@ -19,6 +19,8 @@ class StepRecord:
     emitted: int
     paused: int = 0  # requests that yielded their slot in this step
     reused_tokens: int = 0  # prompt positions copied from the prefix store in this step
+    chunks_skipped: int = 0  # prompt chunks not computed in this step because their KV was copied
+    output_reused: int = 0  # output tokens committed from an earlier identical prompt's output (no forward)
     paused_total: int = 0  # requests holding KV without a slot after the step
     retained_mib: float = 0.0  # completed requests' KV kept for prefix reuse
     # host time per phase (ms). Prefix copies are asynchronous, so their GPU time lands in the next phase that waits.

@@ -40,4 +40,4 @@ def make_engine(context: Context, variant: Literal["optimized", "ablation"]) -> 
     cfg = settings(variant)
     policy = TwoClock(budget_ms=cfg["budget_ms"], force_every=cfg["force_every"], yield_first=cfg["yield_first"])
     return _Engine(context, policy, prefix_reuse=cfg["reuse"], prefix_store_mib=cfg["prefix_store_mib"],
-                   prefill_overlap=cfg["prefill_overlap"])
+                   prefill_overlap=cfg["prefill_overlap"], output_reuse=cfg["output_reuse"])

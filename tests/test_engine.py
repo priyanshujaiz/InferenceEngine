@@ -160,7 +160,7 @@ def test_repeat_after_completion_uses_retained_kv():
     ctx = tiny_context()
     rng = random.Random(3)
     p = [rng.randrange(151_000) for _ in range(256)]
-    engine = Engine(ctx, TwoClock())
+    engine = Engine(ctx, TwoClock(), output_reuse=False)  # prefix reuse only
     log = run_steps(engine, {0: [{"request_id": "a", "arrival_ms": 0, "prompt_ids": p, "output_tokens": 2}]}, 4)
     assert len(engine.active) == 0 and engine.store.retained_bytes() > 0
     emitted = []
@@ -168,6 +168,7 @@ def test_repeat_after_completion_uses_retained_kv():
                 lambda rid, tok: emitted.append(tok))
     assert emitted == [log[1][0][1]]  # first token straight from the stored boundary, same as a's
     assert engine.counters.steps[-1].reused_tokens == 256 and engine.counters.steps[-1].prefill_chunks == 0
+    assert engine.counters.steps[-1].chunks_skipped == 2 and engine.counters.steps[-1].output_reused == 0
 
 
 def test_prefix_store_is_bounded_and_fresh_per_engine():
@@ -197,9 +198,62 @@ def test_yield_pauses_and_resumes():
     assert max(s.active for s in engine.counters.steps) <= ctx.max_active
 
 
+def output_reuse_schedule(seed=8):
+    """Repeats of one prompt: arriving with the original (still in prefill), while it decodes (longer), after it
+    finished (shorter, longer, one token); and a source with one output token whose repeat must decode the rest."""
+    rng = random.Random(seed)
+    p = [rng.randrange(151_000) for _ in range(200)]
+    q = [rng.randrange(151_000) for _ in range(128)]
+
+    def r(rid, prompt, out):
+        return {"request_id": rid, "arrival_ms": 0, "prompt_ids": list(prompt), "output_tokens": out}
+    return {0: [r("A", p, 12), r("E", p, 12), r("Q1", q, 1)],
+            3: [r("D", p, 30)],  # A is decoding: commit its tokens as they come, then decode from its KV
+            10: [r("Q2", q, 5)],  # the source has only its first token: continue from the prompt KV
+            30: [r("B", p, 3), r("C", p, 25),  # A finished: shorter (all reused), longer (8 per step, then decode)
+                 r("H", p, 11)],  # shorter but over 8: finishes from known tokens at the start of its second step
+            31: [r("G", p, 1)]}
+
+
+@pytest.mark.parametrize("overlap", [False, True])
+def test_output_reuse_exact(overlap):
+    ctx = tiny_context()
+    schedule = output_reuse_schedule()
+    requests = [r for step in schedule.values() for r in step]
+    engine = Engine(ctx, TwoClock(), prefill_overlap=overlap)
+    log = run_steps(engine, schedule, 120)
+    got = {}
+    for step in log:
+        for rid, tok in step:
+            got.setdefault(rid, []).append(tok)
+    assert got == oracle_for_requests(ctx.target, "cpu", requests)
+    per_step = [[rid for rid, _ in step] for step in log]
+    assert max(s.count(rid) for s in per_step for rid in s) == 8  # C commits 8 known tokens in one step, not more
+    # E: 11 of A's tokens, D: 11 then 18 decoded, B: 2, C: 11, H: 10, G: none beyond its first token, Q2: none known
+    assert sum(s.output_reused for s in engine.counters.steps) == 11 + 11 + 2 + 11 + 10
+    assert {rid: len(t) for rid, t in got.items()} == {r["request_id"]: r["output_tokens"] for r in requests}
+    assert engine.active == [] and len(engine.kv) == 0
+
+
+def test_output_reuse_off_alone():
+    """The sub-flag turns output reuse off without touching prefix reuse."""
+    ctx = tiny_context()
+    schedule = output_reuse_schedule()
+    requests = [r for step in schedule.values() for r in step]
+    engine = Engine(ctx, TwoClock(), output_reuse=False)
+    log = run_steps(engine, schedule, 120)
+    got = {}
+    for step in log:
+        for rid, tok in step:
+            got.setdefault(rid, []).append(tok)
+    assert got == oracle_for_requests(ctx.target, "cpu", requests)
+    assert sum(s.output_reused for s in engine.counters.steps) == 0
+    assert sum(s.chunks_skipped for s in engine.counters.steps) > 0
+
+
 def test_variants_differ_in_one_mechanism():
     from engine.config import settings
     opt, abl = settings("optimized"), settings("ablation")
     differing = {k for k in opt if opt[k] != abl[k]}
     assert differing == {"reuse"} and opt["reuse"] and not abl["reuse"]
-    assert not opt["prefill_overlap"] and opt["budget_ms"] is None and not opt["yield_first"]
+    assert opt["output_reuse"] and not opt["prefill_overlap"] and opt["budget_ms"] is None and not opt["yield_first"]

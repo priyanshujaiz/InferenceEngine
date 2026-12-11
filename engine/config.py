@@ -2,8 +2,12 @@
 
 Primary mechanism (Phase 4, decided 2026-12-11): **reuse** (`reuse`). KV computed earlier in the same replay is
 copied instead of recomputed: prompt prefixes that end on a 128-token chunk boundary, or a whole repeated prompt (its
-first token is then the stored boundary token). The ablation turns reuse off and recomputes every chunk. Everything
-else is shared: graph decoders, concurrent decodes, the reference scheduling order.
+first token is then the stored boundary token). With `output_reuse` (a sub-flag, so it can be turned off alone), an
+exact repeat of a prompt seen earlier in the replay commits that request's output tokens (at most 8 per step, as soon as
+they exist, also while the original is still running) and decodes only tokens beyond them, from a copy of its KV.
+Greedy output depends only on the prompt and our forwards are bit-identical to the oracle's, so this is exact. The
+store is created empty by every make_engine. The ablation turns reuse off: every chunk and every token is computed.
+Everything else is shared: graph decoders, concurrent decodes, the reference scheduling order.
 
 Off in both variants, still available as switches for experiments (scripts.run_suite --set variant.field=value):
 - `prefill_overlap`: chunks on their own stream beside the decodes. Exact, but on the T4 the step was only
@@ -15,6 +19,7 @@ Off in both variants, still available as switches for experiments (scripts.run_s
 
 OPTIMIZED = {
     "reuse": True,  # primary mechanism: reuse KV (and first tokens) computed earlier in this replay
+    "output_reuse": True,  # sub-flag of reuse: a repeated prompt commits the earlier output, decodes only the rest
     "prefix_store_mib": 1536.0,  # LRU cap for completed requests' KV kept for reuse
     "prefill_overlap": False,  # prefill chunks beside the decodes (dropped)
     "budget_ms": None,  # step budget (None = off): this step's chunk time + next step's decode time

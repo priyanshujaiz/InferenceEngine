@@ -1,12 +1,19 @@
 """The optimized engine: scheduler, KV-cache manager and execution backend behind one `step(arrivals, emit)`.
 
     step:  queue arrivals → policy.admit → admit (allocate KV, reuse a stored prefix, maybe emit a first token)
-           → policy.work → decodes, concurrent (emit each token as it is ready) and prefill chunks in order
+           → commit known outputs of repeated prompts (output reuse) → policy.work → decodes, concurrent (emit
+           each token as it is ready) and prefill chunks in order
            (register each chunk boundary in the prefix store; emit first tokens; yield if the policy says so)
-           → retire finished requests → update learned costs and counters
+           → commit outputs of repeats whose source just decoded → retire finished requests → update learned costs
+           and counters
 
-    Prefill concurrency (`prefill_overlap`, the primary mechanism): the chunks are launched on their own stream right
-    after the decodes, so they run beside them; off (the ablation), they run after the decodes (Phase 3 order).
+    Reuse (`prefix_reuse`, the primary mechanism): KV computed earlier in this replay is copied instead of recomputed
+    (chunk-aligned prompt prefixes, whole repeated prompts). With `output_reuse` too, a repeated prompt commits the
+    earlier request's output tokens (at most 8 per step, as soon as they exist) and decodes any further tokens from a
+    copy of its KV. Off (the ablation), every chunk and every decode is computed.
+
+    Prefill concurrency (`prefill_overlap`, off in both variants): the chunks are launched on their own stream right
+    after the decodes, so they run beside them; off, they run after the decodes (Phase 3 order).
 
 Everything request-specific lives in this object (queue, live and paused requests, CacheManager, PrefixStore,
 policy state, counters), so every `make_engine` starts empty. Shared per-process resources (graph decoders,
@@ -29,6 +36,8 @@ from engine.runner import PREFILL_CHUNK
 from engine.runtime import get_runtime
 from engine.scheduler import Costs, TwoClock
 
+MAX_COMMITS = 8  # per request per step (adapter rule)
+
 
 class LiveRequest:
     def __init__(self, request: dict, device):
@@ -41,6 +50,9 @@ class LiveRequest:
         self.first_step = -1  # step index of the first token
         self.cache = None  # KVCache, set on first admission
         self.reused = 0  # prompt positions copied from the prefix store
+        self.decode_from = -1  # first step in which it may decode (the step after its first token)
+        self.follow = None  # output reuse: (source's tokens, source's output_tokens, source's cache) while mirroring
+        self.commit_step, self.step_commits = -1, 0
 
     @property
     def done(self) -> bool:
@@ -53,12 +65,13 @@ class LiveRequest:
 
 class Engine:
     def __init__(self, context, policy: TwoClock, prefix_reuse: bool = True, prefix_store_mib: float = 1536.0,
-                 prefill_overlap: bool = False):
+                 prefill_overlap: bool = False, output_reuse: bool = True):
         self.max_active = context.max_active
         self.runtime = get_runtime(context.target, context.max_active)
         self.backend = ExactBackend(self.runtime)
         self.kv = CacheManager(self.runtime.fwd)
         self.store = PrefixStore(int(prefix_store_mib * 2**20)) if prefix_reuse else None
+        self.output_reuse = output_reuse and self.store is not None  # sub-flag of reuse
         self.policy = policy
         self.prefill_overlap = prefill_overlap  # primary mechanism: prefill chunks run beside the decodes
         self.costs = Costs(context.max_active)
@@ -72,6 +85,10 @@ class Engine:
     def _commit(self, req: LiveRequest, token: int, emit: Callable[[str, int], None]) -> None:
         if not req.tokens:
             req.first_step = self.step_index
+            req.decode_from = self.step_index + 1
+        if req.commit_step != self.step_index:
+            req.commit_step, req.step_commits = self.step_index, 0
+        req.step_commits += 1
         req.tokens.append(token)
         emit(req.request_id, token)
 
@@ -94,13 +111,50 @@ class Engine:
             return 0
         src, end, token = hit
         self.backend.copy_prefix(req.cache, src, end)
+        before = req.chunks_left
         self._reused_now += end - req.prefilled
         req.reused += end - req.prefilled
         req.prefilled = end
+        self._skipped_now += before - req.chunks_left
         if token is None:
             return 0
         self._commit(req, int(token), emit)
+        if self.output_reuse:
+            req.follow = self.store.lookup_output(req.prompt_ids)  # an earlier identical prompt's output
+            if req.follow is None:
+                self._register_output(req)
         return 1
+
+    def _register_output(self, req: LiveRequest) -> None:
+        """`req` has its first token and decodes the rest itself: later identical prompts may reuse its output."""
+        if self.output_reuse:
+            self.store.register_output(req.request_id, req.cache, req.prompt_ids, req.tokens, req.output_tokens)
+
+    def _follow(self, emit) -> int:
+        """Output reuse: each repeat commits the source's tokens it does not have yet (at most MAX_COMMITS per step).
+        Once it has all of them and the source has finished, it copies the source's KV for its fed tokens and decodes
+        the rest itself. Returns tokens emitted."""
+        emitted = 0
+        for req in self.active:
+            if req.follow is None:
+                continue
+            tokens, total, src = req.follow
+            while not req.done and len(req.tokens) < len(tokens) and self._commits_now(req) < MAX_COMMITS:
+                self._commit(req, tokens[len(req.tokens)], emit)
+                emitted += 1
+            if req.done:
+                req.follow = None
+            elif len(req.tokens) >= len(tokens) >= total:  # source finished: continue from its KV
+                end = len(req.prompt_ids) + len(req.tokens) - 1  # prompt + every output token fed so far
+                if end > req.cache.length:
+                    self.backend.copy_prefix(req.cache, src, end)
+                req.follow = None
+                req.decode_from = self.step_index + (self._commits_now(req) >= MAX_COMMITS)
+        self._output_reused_now += emitted
+        return emitted
+
+    def _commits_now(self, req: LiveRequest) -> int:
+        return req.step_commits if req.commit_step == self.step_index else 0
 
     def _sync(self) -> None:
         if self.cuda:
@@ -130,6 +184,7 @@ class Engine:
                 self.store.register(req.request_id, req.cache, req.prompt_ids, req.prefilled, boundary)
             if token is not None:
                 self._commit(req, token, emit)
+                self._register_output(req)
                 emitted += 1
                 if not req.done and self.policy.should_yield(self):
                     self.active.remove(req)
@@ -176,6 +231,7 @@ class Engine:
                 if not final:
                     continue
                 self._commit(req, int(boundary), emit)  # waits for the prefill stream only
+                self._register_output(req)
                 emitted += 1
                 if not req.done and self.policy.should_yield(self):
                     self.active.remove(req)
@@ -191,7 +247,7 @@ class Engine:
         start = self.counters.now_ms()
         emitted = 0
         paused_now = 0
-        self._reused_now = 0
+        self._reused_now = self._skipped_now = self._output_reused_now = 0
         with torch.inference_mode():
             self.queue.extend(LiveRequest(r, self.runtime.fwd.device) for r in arrivals)
             admit = self.policy.admit(self)
@@ -200,12 +256,14 @@ class Engine:
             self.paused = [r for r in self.paused if id(r) not in chosen]
             for req in admit:
                 emitted += self._admit(req, emit)
+            emitted += self._follow(emit)
             plan = self.policy.work(self)
 
             admit_ms = self.counters.now_ms() - start
             run = self._overlapped if self.prefill_overlap else self._serial
             emitted_now, paused_now, decode_ms, prefill_ms = run(plan, emit)
             emitted += emitted_now
+            emitted += self._follow(emit)  # sources that decoded in this step
 
         t_retire = time.perf_counter()
         for req in [r for r in self.active if r.done]:
@@ -218,7 +276,8 @@ class Engine:
         self.counters.record(start_ms=start, duration_ms=self.counters.now_ms() - start, decodes=len(plan.decode),
                              prefill_chunks=len(plan.prefill), admitted=len(admit), queued=len(self.queue),
                              active=len(self.active), emitted=emitted, paused=paused_now,
-                             reused_tokens=self._reused_now, paused_total=len(self.paused),
+                             reused_tokens=self._reused_now, chunks_skipped=self._skipped_now,
+                             output_reused=self._output_reused_now, paused_total=len(self.paused),
                              retained_mib=self.store.retained_bytes() / 2**20 if self.store is not None else 0.0,
                              admit_ms=admit_ms, decode_ms=decode_ms, prefill_ms=prefill_ms, retire_ms=retire_ms)
         self.step_index += 1
