@@ -6,7 +6,7 @@ is slow enough to belong in warmup, so the first `make_engine` for a model build
 - one QwenForward (holds no state of its own);
 - `max_active` single-request graph decoders (`GraphedDecode`, batch 1), so every concurrently decoding request
   gets its own graph instance and static buffers;
-- one CUDA stream per decoder.
+- one CUDA stream per decoder, and one prefill stream for chunks that run beside the decodes.
 
 The decoders' static buffers carry activations of the last decode they ran. They are always overwritten before
 being read, and `reset()` (called by every `make_engine`) also zero-fills them, so no mutable execution state is
@@ -32,6 +32,7 @@ class Runtime:
             self.decoders = [GraphedDecode(self.fwd, 1) for _ in range(max_active)]
         self.streams = [torch.cuda.Stream(device=self.fwd.device) for _ in range(max_active)] if self.cuda \
             else [None] * max_active
+        self.prefill_stream = torch.cuda.Stream(device=self.fwd.device) if self.cuda else None
 
     def reset(self) -> None:
         """Zero every mutable buffer the decoders hold (inputs and attention outputs; graph outputs are recomputed

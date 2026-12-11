@@ -34,14 +34,16 @@ def run_steps(engine, schedule, total_steps):
     return log
 
 
+@pytest.mark.parametrize("overlap", [False, True])
 @pytest.mark.parametrize("seed", [0, 1])
-def test_per_step_emits_identical_to_baseline(seed):
-    """Same requests, same tokens, same order, in every step: Phase 3 preserves the baseline's semantics."""
+def test_per_step_emits_identical_to_baseline(seed, overlap):
+    """Same requests, same tokens, same order, in every step: Phase 3 preserves the baseline's semantics, and
+    prefill concurrency changes only where the chunk runs, not what a step emits."""
     ctx = tiny_context()
     requests = random_trace(seed)
     schedule = by_step(requests, [0, 0, 0, 1, 3, 7, 20])
     total = 400
-    ours = run_steps(Engine(ctx, TwoClock(), prefix_reuse=False), schedule, total)  # all switches off
+    ours = run_steps(Engine(ctx, TwoClock(), prefix_reuse=False, prefill_overlap=overlap), schedule, total)
     ref = run_steps(BaselineEngine(ctx), schedule, total)
     assert ours == ref
     assert sum(len(s) for s in ours) == sum(r["output_tokens"] for r in requests)
@@ -139,12 +141,13 @@ def reuse_trace(seed=7):
     return [{"request_id": i, "arrival_ms": t, "prompt_ids": p, "output_tokens": o} for i, t, p, o in reqs]
 
 
+@pytest.mark.parametrize("overlap", [False, True])
 @pytest.mark.parametrize("policy", [dict(), dict(budget_ms=120, force_every=2), dict(yield_first=True),
                                     dict(budget_ms=60, force_every=3, yield_first=True)])
-def test_policies_with_prefix_reuse_exact(policy):
+def test_policies_with_prefix_reuse_exact(policy, overlap):
     ctx = tiny_context()
     requests = reuse_trace()
-    engine = Engine(ctx, TwoClock(**policy))
+    engine = Engine(ctx, TwoClock(**policy), prefill_overlap=overlap)
     trial = replay(engine, requests)
     assert trial.ok, trial.error
     assert trial.token_ids == oracle_for_requests(ctx.target, "cpu", requests)
@@ -198,4 +201,4 @@ def test_variants_differ_in_one_mechanism():
     from engine.config import settings
     opt, abl = settings("optimized"), settings("ablation")
     differing = {k for k in opt if opt[k] != abl[k]}
-    assert differing and differing <= {"budget_ms", "force_every", "yield_first"}
+    assert differing == {"prefill_overlap"} and opt["prefill_overlap"] and not abl["prefill_overlap"]

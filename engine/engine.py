@@ -1,9 +1,12 @@
 """The optimized engine: scheduler, KV-cache manager and execution backend behind one `step(arrivals, emit)`.
 
     step:  queue arrivals → policy.admit → admit (allocate KV, reuse a stored prefix, maybe emit a first token)
-           → policy.work → decodes, concurrent (emit each token as it is ready) → prefill chunks in order
+           → policy.work → decodes, concurrent (emit each token as it is ready) and prefill chunks in order
            (register each chunk boundary in the prefix store; emit first tokens; yield if the policy says so)
            → retire finished requests → update learned costs and counters
+
+    Prefill concurrency (`prefill_overlap`, the primary mechanism): the chunks are launched on their own stream right
+    after the decodes, so they run beside them; off (the ablation), they run after the decodes (Phase 3 order).
 
 Everything request-specific lives in this object (queue, live and paused requests, CacheManager, PrefixStore,
 policy state, counters), so every `make_engine` starts empty. Shared per-process resources (graph decoders,
@@ -12,6 +15,7 @@ streams) come from engine.runtime and are reset on creation.
 
 from __future__ import annotations
 
+import contextlib
 import math
 import time
 from typing import Callable
@@ -48,13 +52,15 @@ class LiveRequest:
 
 
 class Engine:
-    def __init__(self, context, policy: TwoClock, prefix_reuse: bool = True, prefix_store_mib: float = 1536.0):
+    def __init__(self, context, policy: TwoClock, prefix_reuse: bool = True, prefix_store_mib: float = 1536.0,
+                 prefill_overlap: bool = False):
         self.max_active = context.max_active
         self.runtime = get_runtime(context.target, context.max_active)
         self.backend = ExactBackend(self.runtime)
         self.kv = CacheManager(self.runtime.fwd)
         self.store = PrefixStore(int(prefix_store_mib * 2**20)) if prefix_reuse else None
         self.policy = policy
+        self.prefill_overlap = prefill_overlap  # primary mechanism: prefill chunks run beside the decodes
         self.costs = Costs(context.max_active)
         self.cuda = self.runtime.cuda
         self.queue: list[LiveRequest] = []  # arrived, never admitted (no KV yet), arrival order
@@ -100,6 +106,87 @@ class Engine:
         if self.cuda:
             torch.cuda.synchronize(self.runtime.fwd.device)
 
+    def _serial(self, plan, emit) -> tuple[int, int, float, float]:
+        """Phase 3 order: the decodes (concurrently), then the prefill chunks one after another."""
+        emitted, paused_now = 0, 0
+        t0 = time.perf_counter()
+        for req, token in self.backend.decode(plan.decode):
+            self._commit(req, token, emit)
+            emitted += 1
+        decode_ms = (time.perf_counter() - t0) * 1000
+        if plan.decode:
+            self.costs.observe_decode(len(plan.decode), decode_ms)
+        t_prefill = time.perf_counter()
+
+        for req in plan.prefill:
+            if req.tokens or req not in self.active:
+                continue  # prefill already finished (whole prompt reused, or paused)
+            emitted += self._reuse(req, emit)
+            if req.tokens:
+                continue
+            t0 = time.perf_counter()
+            token, boundary = self.backend.prefill_chunk(req)
+            if self.store is not None:
+                self.store.register(req.request_id, req.cache, req.prompt_ids, req.prefilled, boundary)
+            if token is not None:
+                self._commit(req, token, emit)
+                emitted += 1
+                if not req.done and self.policy.should_yield(self):
+                    self.active.remove(req)
+                    self.paused.append(req)
+                    paused_now += 1
+            else:
+                self._sync()  # the final chunk synchronized through int(); time the others honestly
+            self.costs.observe_chunk((time.perf_counter() - t0) * 1000)
+        prefill_ms = (time.perf_counter() - t_prefill) * 1000
+        return emitted, paused_now, decode_ms, prefill_ms
+
+    def _overlapped(self, plan, emit) -> tuple[int, int, float, float]:
+        """Prefill concurrency: launch the decodes, then the prefill chunks on the prefill stream, and only then
+        wait for tokens, so the chunks run beside the decodes. The step ends when both have finished (no GPU work
+        is left running across `step` calls). Same forwards, same kernels: only their order on the GPU changes."""
+        emitted, paused_now = 0, 0
+        t0 = time.perf_counter()
+        pending = self.backend.launch_decodes(plan.decode)
+        ps = self.runtime.prefill_stream
+        if ps is not None:
+            ps.wait_stream(torch.cuda.current_stream())  # admission's KV allocation and prefix copies
+        launched = []
+        with torch.cuda.stream(ps) if ps is not None else contextlib.nullcontext():
+            for req in plan.prefill:
+                # skip finished prefill: first token committed, or final chunk already launched in this step
+                if req.tokens or req not in self.active or req.prefilled >= len(req.prompt_ids):
+                    continue
+                emitted += self._reuse(req, emit)  # prefix copies run on the prefill stream, in order
+                if req.tokens or req.prefilled >= len(req.prompt_ids):
+                    continue
+                final, boundary = self.backend.launch_chunk(req)
+                if self.store is not None:
+                    self.store.register(req.request_id, req.cache, req.prompt_ids, req.prefilled, boundary)
+                launched.append((req, final, boundary))
+        for req, token in self.backend.read_decodes(pending):
+            self._commit(req, token, emit)
+            emitted += 1
+        decode_ms = (time.perf_counter() - t0) * 1000
+        if plan.decode:
+            self.costs.observe_decode(len(plan.decode), decode_ms)
+        t_prefill = time.perf_counter()
+        with torch.cuda.stream(ps) if ps is not None else contextlib.nullcontext():
+            for req, final, boundary in launched:
+                if not final:
+                    continue
+                self._commit(req, int(boundary), emit)  # waits for the prefill stream only
+                emitted += 1
+                if not req.done and self.policy.should_yield(self):
+                    self.active.remove(req)
+                    self.paused.append(req)
+                    paused_now += 1
+        self._sync()  # the step ends when the chunks have finished too
+        prefill_ms = (time.perf_counter() - t_prefill) * 1000
+        if launched:
+            self.costs.observe_chunk((time.perf_counter() - t0) * 1000 / len(launched))
+        return emitted, paused_now, decode_ms, prefill_ms
+
     def step(self, arrivals: list[dict], emit: Callable[[str, int], None]) -> None:
         start = self.counters.now_ms()
         emitted = 0
@@ -115,37 +202,10 @@ class Engine:
                 emitted += self._admit(req, emit)
             plan = self.policy.work(self)
 
-            t0 = time.perf_counter()
             admit_ms = self.counters.now_ms() - start
-            for req, token in self.backend.decode(plan.decode):
-                self._commit(req, token, emit)
-                emitted += 1
-            decode_ms = (time.perf_counter() - t0) * 1000
-            if plan.decode:
-                self.costs.observe_decode(len(plan.decode), decode_ms)
-            t_prefill = time.perf_counter()
-
-            for req in plan.prefill:
-                if req.tokens or req not in self.active:
-                    continue  # prefill already finished (whole prompt reused, or paused)
-                emitted += self._reuse(req, emit)
-                if req.tokens:
-                    continue
-                t0 = time.perf_counter()
-                token, boundary = self.backend.prefill_chunk(req)
-                if self.store is not None:
-                    self.store.register(req.request_id, req.cache, req.prompt_ids, req.prefilled, boundary)
-                if token is not None:
-                    self._commit(req, token, emit)
-                    emitted += 1
-                    if not req.done and self.policy.should_yield(self):
-                        self.active.remove(req)
-                        self.paused.append(req)
-                        paused_now += 1
-                else:
-                    self._sync()  # the final chunk synchronized through int(); time the others honestly
-                self.costs.observe_chunk((time.perf_counter() - t0) * 1000)
-            prefill_ms = (time.perf_counter() - t_prefill) * 1000
+            run = self._overlapped if self.prefill_overlap else self._serial
+            emitted_now, paused_now, decode_ms, prefill_ms = run(plan, emit)
+            emitted += emitted_now
 
         t_retire = time.perf_counter()
         for req in [r for r in self.active if r.done]:

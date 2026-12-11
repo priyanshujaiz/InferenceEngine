@@ -1,19 +1,24 @@
 """Variant settings for make_engine. The ablation differs from the optimized variant in exactly one mechanism.
 
-PROVISIONAL (2026-12-08): the primary mechanism is being chosen with the real-engine suite (scripts/run_suite.py),
-comparing yield-after-first-token and the step budget with a progress guarantee. Prefix reuse is on in both
-variants. scripts.run_suite can override any field with --set variant.field=value.
+Primary mechanism (Phase 4, agreed 2026-12-09): **prefill concurrency**: prefill chunks run on their own stream beside
+the decodes instead of after them (`prefill_overlap`). The ablation turns it off (Phase 3 order). Everything else is
+shared: prefix reuse, graph decoders, concurrent decodes, the scheduling order.
+
+The step budget is off: on the real engine it slowed Burst (b_max_load TTFT +10 %, chunks skipped in 121 of 255
+steps) without a Pressure gain beyond noise. Yield is off (it pauses steady streams on valid Pressure traces).
+Both stay available for experiments: scripts.run_suite can override any field with --set variant.field=value.
 """
 
 OPTIMIZED = {
-    "budget_ms": 120.0,  # step budget (None = off): this step's chunk time + next step's decode time
-    "force_every": 2,  # progress guarantee: at least one chunk every N steps when prefill is pending
+    "prefill_overlap": True,  # primary mechanism: prefill chunks run beside the decodes
+    "budget_ms": None,  # step budget (None = off): this step's chunk time + next step's decode time
+    "force_every": None,  # progress guarantee: at least one chunk every N steps when prefill is pending
     "yield_first": False,  # yield the slot right after the first token if a request is waiting
     "prefix_reuse": True,
     "prefix_store_mib": 1536.0,  # LRU cap for completed requests' KV kept for reuse
 }
 
-ABLATION = {**OPTIMIZED, "budget_ms": None, "force_every": None}  # primary mechanism off
+ABLATION = {**OPTIMIZED, "prefill_overlap": False}  # primary mechanism off
 
 
 def settings(variant: str) -> dict:

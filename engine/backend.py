@@ -5,6 +5,10 @@ QwenForward, and one-token decodes through a single-request CUDA graph. The deco
 graph instance and one CUDA stream per request; their kernels are unchanged, so the results are bit-identical
 (measured on the T4). Tokens are read back in launch order, each as soon as its own stream has finished.
 
+Launching and reading are separate (`launch_decodes`, `read_decodes`, `launch_chunk`), so a step can launch the decodes,
+then a prefill chunk on its own stream, and only then wait for tokens: the chunk runs beside the decodes instead of
+after them. Each forward still runs its own unchanged kernels; only the order on the GPU changes.
+
 This module only executes. Which requests decode or prefill, and in what order, is the scheduler's decision; a
 batched backend could later implement the same two methods.
 """
@@ -35,18 +39,23 @@ class ExactBackend:
         self.rt = runtime
         self.fwd = runtime.fwd
 
-    def prefill_chunk(self, seq: Sequence) -> tuple[int | None, torch.Tensor]:
-        """Run the next prompt chunk of `seq` (up to 128 tokens). Returns (first output token after the final chunk
-        else None, the boundary token as a device tensor: argmax of this chunk's last-row logits, for the prefix
-        store)."""
+    def launch_chunk(self, seq: Sequence) -> tuple[bool, torch.Tensor]:
+        """Launch the next prompt chunk of `seq` (up to 128 tokens) on the current stream, without waiting.
+        Returns (whether it was the final chunk, the boundary token as a device tensor: argmax of this chunk's
+        last-row logits; after the final chunk it is the first output token)."""
         n = seq.prompt.numel()
         if seq.prefilled >= n:
             raise RuntimeError("prefill already finished")
         end = min(seq.prefilled + PREFILL_CHUNK, n)
         logits = self.fwd.forward(seq.prompt[seq.prefilled:end], seq.cache)
         seq.prefilled = end
-        boundary = torch.argmax(logits)
-        return (int(boundary) if end == n else None), boundary
+        return end == n, torch.argmax(logits)
+
+    def prefill_chunk(self, seq: Sequence) -> tuple[int | None, torch.Tensor]:
+        """Run the next prompt chunk of `seq`. Returns (first output token after the final chunk else None, the
+        boundary token as a device tensor, for the prefix store)."""
+        final, boundary = self.launch_chunk(seq)
+        return (int(boundary) if final else None), boundary
 
     @staticmethod
     def copy_prefix(dst: KVCache, src: KVCache, end: int) -> None:
@@ -63,6 +72,11 @@ class ExactBackend:
     def decode(self, seqs: list[Sequence]) -> Iterator[tuple[Sequence, int]]:
         """Decode one token for each sequence (feeding its last committed token), concurrently. Yields
         (sequence, token) in the given order, each as soon as that sequence's forward has finished."""
+        yield from self.read_decodes(self.launch_decodes(seqs))
+
+    def launch_decodes(self, seqs: list[Sequence]) -> list:
+        """Launch one decode per sequence, each on its own stream, without waiting for any of them. Returns
+        (sequence, stream, token tensor, logits tensor) per sequence, for `read_decodes`."""
         if len(seqs) > len(self.rt.decoders):
             raise ValueError(f"at most {len(self.rt.decoders)} concurrent decodes")
         cuda = self.rt.cuda
@@ -77,8 +91,15 @@ class ExactBackend:
                 stream.wait_stream(current)  # KV written by earlier forwards on the default stream
             with ctx:
                 logits = dec.step([seq.tokens[-1]], [seq.cache])[0]
-                pending.append((seq, stream, torch.argmax(logits)))
-        for seq, stream, token in pending:
+                pending.append((seq, stream, torch.argmax(logits), logits))
+        return pending
+
+    def read_decodes(self, pending: list) -> Iterator[tuple[Sequence, int]]:
+        """Read launched decodes' tokens in launch order, each as soon as its own stream has finished."""
+        cuda = self.rt.cuda
+        if cuda:
+            current = torch.cuda.current_stream()
+        for seq, stream, token, _ in pending:
             ctx = torch.cuda.stream(stream) if cuda else contextlib.nullcontext()
             with ctx:  # the device-to-host copy waits for this stream only
                 value = int(token)
