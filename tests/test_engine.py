@@ -201,4 +201,5 @@ def test_variants_differ_in_one_mechanism():
     from engine.config import settings
     opt, abl = settings("optimized"), settings("ablation")
     differing = {k for k in opt if opt[k] != abl[k]}
-    assert differing == {"prefill_overlap"} and opt["prefill_overlap"] and not abl["prefill_overlap"]
+    assert differing == {"reuse"} and opt["reuse"] and not abl["reuse"]
+    assert not opt["prefill_overlap"] and opt["budget_ms"] is None and not opt["yield_first"]
