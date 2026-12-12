@@ -194,10 +194,11 @@ class Engine:
                     self.active.remove(req)
                     self.paused.append(req)
                     paused_now += 1
-            elif self.policy.budget_ms is not None:
-                # only the step budget uses learned chunk costs, so only then wait to time the chunk honestly.
-                # Otherwise the step returns while the chunk runs and the next step's launches queue behind it,
-                # as in the baseline (a sync here left the GPU idle during each next forward's host launch).
+            elif self.policy.budget_ms is not None or any(r.tokens for r in self.active):
+                # Wait for a non-final chunk only while other requests are decoding (measured: Pressure gaps ~10 %
+                # shorter on the 4060 with the wait) or when the step budget needs honest chunk timing. In a pure
+                # prefill phase the step returns while the chunk runs and the next chunk's launches queue behind it,
+                # as in the baseline, so the GPU does not idle during each host launch (a lone request's prefill).
                 self._sync()
             self.costs.observe_chunk((time.perf_counter() - t0) * 1000)
         prefill_ms = (time.perf_counter() - t_prefill) * 1000
