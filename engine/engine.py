@@ -67,7 +67,7 @@ class LiveRequest:
 
 class Engine:
     def __init__(self, context, policy: TwoClock, prefix_reuse: bool = True, prefix_store_mib: float = 1536.0,
-                 prefill_overlap: bool = False, output_reuse: bool = True):
+                 prefill_overlap: bool = False, output_reuse: bool = True, chunk_wait: str = "decoding"):
         self.max_active = context.max_active
         self.runtime = get_runtime(context.target, context.max_active)
         self.backend = ExactBackend(self.runtime)
@@ -75,7 +75,10 @@ class Engine:
         self.store = PrefixStore(int(prefix_store_mib * 2**20)) if prefix_reuse else None
         self.output_reuse = output_reuse and self.store is not None  # sub-flag of reuse
         self.policy = policy
-        self.prefill_overlap = prefill_overlap  # primary mechanism: prefill chunks run beside the decodes
+        self.prefill_overlap = prefill_overlap  # prefill chunks run beside the decodes (off)
+        if chunk_wait not in ("always", "decoding", "never"):
+            raise ValueError(f"chunk_wait must be always, decoding or never, not {chunk_wait!r}")
+        self.chunk_wait = chunk_wait  # when a step waits for its non-final chunk (see _serial)
         self.costs = Costs(context.max_active)
         self.cuda = self.runtime.cuda
         self.queue: list[LiveRequest] = []  # arrived, never admitted (no KV yet), arrival order
@@ -213,7 +216,8 @@ class Engine:
                     self.active.remove(req)
                     self.paused.append(req)
                     paused_now += 1
-            elif self.policy.budget_ms is not None or any(r.tokens for r in self.active):
+            elif self.policy.budget_ms is not None or self.chunk_wait == "always" or (
+                    self.chunk_wait == "decoding" and any(r.tokens for r in self.active)):
                 # Wait for a non-final chunk only while other requests are decoding (measured: Pressure gaps ~10 %
                 # shorter on the 4060 with the wait) or when the step budget needs honest chunk timing. In a pure
                 # prefill phase the step returns while the chunk runs and the next chunk's launches queue behind it,

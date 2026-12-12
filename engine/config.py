@@ -24,6 +24,7 @@ OPTIMIZED = {
     "output_reuse": True,  # sub-flag of reuse: a repeated prompt commits the earlier output, decodes only the rest
     "prefix_store_mib": 1536.0,  # LRU cap for completed requests' KV kept for reuse
     "one_token_decode": True,  # whole one-token prompts computed by graph decoders beside the decodes (both variants)
+    "chunk_wait": "decoding",  # wait for a non-final chunk: "always", only while requests "decoding", or "never"
     "prefill_overlap": False,  # prefill chunks beside the decodes (dropped)
     "budget_ms": None,  # step budget (None = off): this step's chunk time + next step's decode time
     "force_every": None,  # progress guarantee: at least one chunk every N steps when prefill is pending

@@ -63,6 +63,8 @@ def apply_overrides(pairs: list[str]) -> dict:
 
 def type_of(table: dict, field: str, value: str):
     current = table[field]
+    if isinstance(current, str):
+        return value
     if isinstance(current, bool):
         return value.lower() == "true"
     if isinstance(current, int):
