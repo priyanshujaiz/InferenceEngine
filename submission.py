@@ -7,6 +7,7 @@ ablation switches off exactly one mechanism.
 
 from __future__ import annotations
 
+import gc
 from typing import TYPE_CHECKING, Callable, Literal, Protocol, TypedDict
 
 if TYPE_CHECKING:
@@ -36,6 +37,13 @@ def make_engine(context: Context, variant: Literal["optimized", "ablation"]) -> 
     from engine.config import settings
     from engine.engine import Engine as _Engine
     from engine.scheduler import TwoClock
+
+    # Python's first full garbage collection after the model is loaded walks ~365k objects and frees load-time
+    # garbage: 2.8 s, which landed inside a timed replay (a 3 s stall in a Pressure trace). The factory runs before
+    # the clock starts, so collect here and freeze the survivors (model, compiled graphs): later collections only
+    # walk objects created after this point and take milliseconds. Process setup, not request or prompt state.
+    gc.collect()
+    gc.freeze()
 
     cfg = settings(variant)
     policy = TwoClock(budget_ms=cfg["budget_ms"], force_every=cfg["force_every"], yield_first=cfg["yield_first"])
