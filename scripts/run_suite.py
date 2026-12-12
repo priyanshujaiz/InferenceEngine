@@ -1,6 +1,7 @@
 """Run the fixed real-engine suite (harness/suite.py): baseline, ablation and optimized on every trace.
 
-Per trace: N trials, each running every variant in turn (interleaved, so they share the GPU's thermal state);
+Per trace: N trials, each running every variant in turn (interleaved, so they share the GPU's thermal state; the
+order rotates per trial, since on long traces the GPU heats up and the last variant would always run slowest);
 per run: warmup, timed replay with a fresh engine, exactness against the oracle (cached on
 disk), the judge's primary metric (Burst: p95 TTFT; Pressure: p95 steady worst gap), makespan and Pressure TTFT.
 Each non-baseline variant is scored like the judge: ratio B / 2T, points 20 × min(1, ratio), zero if inexact or a
@@ -133,8 +134,11 @@ def main() -> int:
         row = {"pressure": pressure, "requests": len(requests), "oracle_s": time.perf_counter() - t0, "variants": {}}
         makers = {v: engine_factory(context, v) for v in args.variants}
         summaries: dict = {v: [] for v in args.variants}
-        for i in range(args.trials):  # variants interleaved within each trial (D4: same thermal state)
-            for variant in args.variants:
+        orders = []
+        for i in range(args.trials):  # variants interleaved within each trial (D4: same thermal state), and the
+            k = i % len(args.variants)  # order rotated per trial, so no variant always runs on the hottest GPU
+            orders.append(args.variants[k:] + args.variants[:k])
+            for variant in orders[-1]:
                 trial = timed_replay(makers[variant], requests, pressure=pressure, device=context.device)
                 s = summarize_trial(trial, oracle, steady)
                 s["steps"] = trial.steps
@@ -164,6 +168,7 @@ def main() -> int:
                     row["variants"][variant]["score"] = score(row["variants"]["baseline"], row["variants"][variant],
                                                               pressure)
         row["noise_check"] = noise_check(row, key)
+        row["variant_order"] = orders
         results["traces"][name] = row
         save(results, args.out)  # after every trace, so a stopped run keeps the finished traces
         print(f"saved {len(results['traces'])}/{len(traces)} traces to {args.out}", flush=True)
