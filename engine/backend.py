@@ -75,7 +75,8 @@ class ExactBackend:
         yield from self.read_decodes(self.launch_decodes(seqs))
 
     def launch_decodes(self, seqs: list[Sequence]) -> list:
-        """Launch one decode per sequence, each on its own stream, without waiting for any of them. Returns
+        """Launch one decode per sequence, each on its own stream, without waiting for any of them. A sequence with
+        a one-token prompt and nothing computed yet is fed its prompt token (its prefill). Returns
         (sequence, stream, token tensor, logits tensor) per sequence, for `read_decodes`."""
         if len(seqs) > len(self.rt.decoders):
             raise ValueError(f"at most {len(self.rt.decoders)} concurrent decodes")
@@ -84,13 +85,18 @@ class ExactBackend:
             current = torch.cuda.current_stream()
         pending = []
         for seq, dec, stream in zip(seqs, self.rt.decoders, self.rt.streams):
-            if seq.prefilled != seq.prompt.numel() or not seq.tokens:
+            if seq.tokens and seq.prefilled == seq.prompt.numel():
+                feed = seq.tokens[-1]
+            elif not seq.tokens and seq.prefilled == 0 and seq.prompt.numel() == 1:
+                feed = seq.prompt_ids[0]  # a whole one-token prompt: its prefill is a decode at position 0
+                seq.prefilled = 1
+            else:
                 raise RuntimeError("decode before prefill finished")
             ctx = torch.cuda.stream(stream) if cuda else contextlib.nullcontext()
             if cuda:
                 stream.wait_stream(current)  # KV written by earlier forwards on the default stream
             with ctx:
-                logits = dec.step([seq.tokens[-1]], [seq.cache])[0]
+                logits = dec.step([feed], [seq.cache])[0]
                 pending.append((seq, stream, torch.argmax(logits), logits))
         return pending
 

@@ -164,16 +164,35 @@ class Engine:
         if self.cuda:
             torch.cuda.synchronize(self.runtime.fwd.device)
 
+    def _read(self, pending: list, emit) -> tuple[int, int]:
+        """Commit launched decodes' tokens as each is ready. A one-token prompt's first token (no token before it)
+        is handled like a final chunk's: registered for reuse, and the policy may yield its slot."""
+        boundary = {id(seq): token for seq, _, token, _ in pending if not seq.tokens}
+        emitted, paused_now = 0, 0
+        for req, token in self.backend.read_decodes(pending):
+            first = id(req) in boundary
+            self._commit(req, token, emit)
+            emitted += 1
+            if first:
+                if self.store is not None:
+                    self.store.register(req.request_id, req.cache, req.prompt_ids, 1, boundary[id(req)])
+                self._register_output(req)
+                if not req.done and self.policy.should_yield(self):
+                    self.active.remove(req)
+                    self.paused.append(req)
+                    paused_now += 1
+        return emitted, paused_now
+
     def _serial(self, plan, emit) -> tuple[int, int, float, float]:
         """Phase 3 order: the decodes (concurrently), then the prefill chunks one after another."""
         emitted, paused_now = 0, 0
         t0 = time.perf_counter()
-        for req, token in self.backend.decode(plan.decode):
-            self._commit(req, token, emit)
-            emitted += 1
+        emitted_d, paused_d = self._read(self.backend.launch_decodes(plan.decode + plan.first), emit)
+        emitted += emitted_d
+        paused_now += paused_d
         decode_ms = (time.perf_counter() - t0) * 1000
-        if plan.decode:
-            self.costs.observe_decode(len(plan.decode), decode_ms)
+        if plan.decode or plan.first:
+            self.costs.observe_decode(len(plan.decode) + len(plan.first), decode_ms)
         t_prefill = time.perf_counter()
 
         for req in plan.prefill:
@@ -210,7 +229,7 @@ class Engine:
         is left running across `step` calls). Same forwards, same kernels: only their order on the GPU changes."""
         emitted, paused_now = 0, 0
         t0 = time.perf_counter()
-        pending = self.backend.launch_decodes(plan.decode)
+        pending = self.backend.launch_decodes(plan.decode + plan.first)
         ps = self.runtime.prefill_stream
         if ps is not None:
             ps.wait_stream(torch.cuda.current_stream())  # admission's KV allocation and prefix copies
@@ -227,12 +246,12 @@ class Engine:
                 if self.store is not None:
                     self.store.register(req.request_id, req.cache, req.prompt_ids, req.prefilled, boundary)
                 launched.append((req, final, boundary))
-        for req, token in self.backend.read_decodes(pending):
-            self._commit(req, token, emit)
-            emitted += 1
+        emitted_d, paused_d = self._read(pending, emit)
+        emitted += emitted_d
+        paused_now += paused_d
         decode_ms = (time.perf_counter() - t0) * 1000
-        if plan.decode:
-            self.costs.observe_decode(len(plan.decode), decode_ms)
+        if plan.decode or plan.first:
+            self.costs.observe_decode(len(plan.decode) + len(plan.first), decode_ms)
         t_prefill = time.perf_counter()
         with torch.cuda.stream(ps) if ps is not None else contextlib.nullcontext():
             for req, final, boundary in launched:
@@ -288,7 +307,8 @@ class Engine:
                              prefill_chunks=len(plan.prefill), admitted=len(admit), queued=len(self.queue),
                              active=len(self.active), emitted=emitted, paused=paused_now,
                              reused_tokens=self._reused_now, chunks_skipped=self._skipped_now,
-                             output_reused=self._output_reused_now, paused_total=len(self.paused),
+                             output_reused=self._output_reused_now, one_token_prefills=len(plan.first),
+                             paused_total=len(self.paused),
                              retained_mib=self.store.retained_bytes() / 2**20 if self.store is not None else 0.0,
                              admit_ms=admit_ms, decode_ms=decode_ms, prefill_ms=prefill_ms, retire_ms=retire_ms)
         self.step_index += 1

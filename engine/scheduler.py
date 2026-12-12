@@ -13,6 +13,10 @@ request still in prefill).
   Costs are learned online by the engine (Costs) from the T4 priors.
 - `force_every`: progress guarantee. If no chunk ran in the last `force_every - 1` steps, the first chunk of this
   step runs regardless of the budget, so prefill can never starve.
+- `one_token_decode`: a whole one-token prompt is computed by a graph decoder, concurrently with the step's decodes,
+  instead of waiting for its turn in the one-chunk-per-step prefill order. A one-token prompt's prefill is the same
+  arithmetic as a decode at position 0 (our forward already uses the decode attention form for a 1-token chunk), so
+  the logits are bit-identical (verified); only longer prompts' chunks need the prefill path.
 - `yield_first`: FastServe-inspired preemption. Right after a request's first token, if a request is waiting for a
   slot, it pauses (keeps its KV, frees its slot); paused requests are re-admitted FIFO after queued ones.
 """
@@ -47,6 +51,7 @@ class Costs:
 class StepPlan:
     decode: list = field(default_factory=list)  # live requests to decode one token each, in this order
     prefill: list = field(default_factory=list)  # one entry per 128-token chunk, in order (a request may repeat)
+    first: list = field(default_factory=list)  # whole one-token prompts computed by graph decoders this step
 
 
 class SchedulerState(Protocol):
@@ -59,10 +64,12 @@ class SchedulerState(Protocol):
 
 
 class TwoClock:
-    def __init__(self, budget_ms: float | None = None, force_every: int | None = None, yield_first: bool = False):
+    def __init__(self, budget_ms: float | None = None, force_every: int | None = None, yield_first: bool = False,
+                 one_token_decode: bool = False):
         self.budget_ms = budget_ms
         self.force_every = force_every
         self.yield_first = yield_first
+        self.one_token_decode = one_token_decode
         self._steps_since_chunk = 0
 
     def admit(self, state: SchedulerState) -> list:
@@ -79,6 +86,10 @@ class TwoClock:
         decode = [r for r in state.active
                   if r.tokens and not r.done and r.follow is None and r.decode_from <= state.step_index]
         prefilling = [r for r in state.active if not r.tokens]
+        first = []
+        if self.one_token_decode:
+            first = [r for r in prefilling if len(r.prompt_ids) == 1 and r.prefilled == 0]
+            prefilling = [r for r in prefilling if not (len(r.prompt_ids) == 1 and r.prefilled == 0)]
         chunks = []
         if self.budget_ms is None:
             chunks = prefilling[:1]
@@ -106,7 +117,7 @@ class TwoClock:
                     continue
                 break  # budget reached: keep prefill in admission order, do not skip ahead
         self._steps_since_chunk = 0 if chunks else self._steps_since_chunk + 1
-        return StepPlan(decode=decode, prefill=chunks)
+        return StepPlan(decode=decode, prefill=chunks, first=first)
 
 
 BaselineOrder = TwoClock  # all switches off = the reference engine's order

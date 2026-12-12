@@ -7,7 +7,9 @@ exact repeat of a prompt seen earlier in the replay commits that request's outpu
 they exist, also while the original is still running) and decodes only tokens beyond them, from a copy of its KV.
 Greedy output depends only on the prompt and our forwards are bit-identical to the oracle's, so this is exact. The
 store is created empty by every make_engine. The ablation turns reuse off: every chunk and every token is computed.
-Everything else is shared: graph decoders, concurrent decodes, the reference scheduling order.
+Everything else is shared: graph decoders, concurrent decodes, the reference scheduling order, and the one-token fast
+path (`one_token_decode`: a whole one-token prompt is computed by a graph decoder beside the decodes instead of
+waiting for its turn in the prefill order; bit-identical, since it is the same arithmetic as a decode at position 0).
 
 Off in both variants, still available as switches for experiments (scripts.run_suite --set variant.field=value):
 - `prefill_overlap`: chunks on their own stream beside the decodes. Exact, but on the T4 the step was only
@@ -21,6 +23,7 @@ OPTIMIZED = {
     "reuse": True,  # primary mechanism: reuse KV (and first tokens) computed earlier in this replay
     "output_reuse": True,  # sub-flag of reuse: a repeated prompt commits the earlier output, decodes only the rest
     "prefix_store_mib": 1536.0,  # LRU cap for completed requests' KV kept for reuse
+    "one_token_decode": True,  # whole one-token prompts computed by graph decoders beside the decodes (both variants)
     "prefill_overlap": False,  # prefill chunks beside the decodes (dropped)
     "budget_ms": None,  # step budget (None = off): this step's chunk time + next step's decode time
     "force_every": None,  # progress guarantee: at least one chunk every N steps when prefill is pending

@@ -260,3 +260,46 @@ def test_variants_differ_in_one_mechanism():
     differing = {k for k in opt if opt[k] != abl[k]}
     assert differing == {"reuse"} and opt["reuse"] and not abl["reuse"]
     assert opt["output_reuse"] and not opt["prefill_overlap"] and opt["budget_ms"] is None and not opt["yield_first"]
+
+
+# ---- Phase 5: one-token prompts through the graph decoders ----------------------------------------------------
+
+def one_token_trace(seed=9):
+    """16 one-token prompts at once (8 queued), repeats among them, mixed outputs; plus longer prompts around them."""
+    rng = random.Random(seed)
+    toks = [rng.randrange(151_000) for _ in range(12)]
+    reqs = [{"request_id": f"o{i}", "arrival_ms": 0, "prompt_ids": [toks[i % 12]], "output_tokens": rng.choice([1, 2, 9])}
+            for i in range(16)]
+    reqs += [{"request_id": "l0", "arrival_ms": 0, "prompt_ids": [rng.randrange(151_000) for _ in range(130)],
+              "output_tokens": 5},
+             {"request_id": "l1", "arrival_ms": 0, "prompt_ids": [toks[0], toks[1]], "output_tokens": 3}]
+    return reqs
+
+
+@pytest.mark.parametrize("overlap", [False, True])
+@pytest.mark.parametrize("policy", [dict(), dict(yield_first=True), dict(budget_ms=60, force_every=2)])
+def test_one_token_prompts_exact(policy, overlap):
+    ctx = tiny_context()
+    requests = one_token_trace()
+    engine = Engine(ctx, TwoClock(one_token_decode=True, **policy), prefill_overlap=overlap)
+    trial = replay(engine, requests)
+    assert trial.ok, trial.error
+    assert trial.token_ids == oracle_for_requests(ctx.target, "cpu", requests)
+    steps = engine.counters.steps
+    assert sum(s.one_token_prefills for s in steps) >= 8  # the rest reuse an identical earlier one-token prompt
+    assert max(s.one_token_prefills for s in steps) >= 2  # several in one step, beside the decodes
+    assert engine.active == [] and engine.paused == [] and len(engine.kv) == 0
+
+
+def test_one_token_first_tokens_in_one_step():
+    """Eight distinct one-token prompts at once: all first tokens in the first step (one chunk each without it)."""
+    ctx = tiny_context()
+    reqs = [{"request_id": f"o{i}", "arrival_ms": 0, "prompt_ids": [1000 + i], "output_tokens": 2} for i in range(8)]
+    for fast, first_step_tokens in ((True, 8), (False, 1)):
+        log = run_steps(Engine(ctx, TwoClock(one_token_decode=fast), prefix_reuse=False), {0: reqs}, 10)
+        assert len(log[0]) == first_step_tokens
+        got = {}
+        for step in log:
+            for rid, tok in step:
+                got.setdefault(rid, []).append(tok)
+        assert got == oracle_for_requests(ctx.target, "cpu", reqs)
