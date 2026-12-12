@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import random
 
-from harness.workloads import VOCAB, burst_trace, pressure_trace, validate_trace
+from harness.workloads import (VOCAB, burst_trace, burst_trace_light, pressure_trace, pressure_trace_light,
+                               validate_trace)
 
 
 def _tokens(rng: random.Random, n: int) -> list[int]:
@@ -86,6 +87,22 @@ def _pressure_cases() -> dict[str, list[dict]]:
     for s in range(5):
         cases[f"p_syn{s}"] = pressure_trace(1000 + s)
     return cases
+
+
+def search_suite(n: int, first_seed: int = 2000) -> dict[str, tuple[bool, list[dict]]]:
+    """Wider search for weak shapes: per family n synthetic traces, half across the whole envelope and half light
+    (few requests, sparse arrivals on an idle engine, short prompts, steady streams still prefilling at the
+    trigger). Seeds are disjoint from the fixed suite's."""
+    out = {}
+    for s in range(first_seed, first_seed + n):
+        light = s % 2 == 1
+        out[f"sb{'l' if light else ''}{s}"] = (False, burst_trace_light(s) if light else burst_trace(s))
+    for s in range(first_seed, first_seed + n):
+        light = s % 2 == 1
+        out[f"sp{'l' if light else ''}{s}"] = (True, pressure_trace_light(s) if light else pressure_trace(s))
+    for name, (pressure, reqs) in out.items():
+        validate_trace(reqs, pressure)
+    return out
 
 
 def suite(public_inputs: dict | None = None) -> dict[str, tuple[bool, list[dict]]]:

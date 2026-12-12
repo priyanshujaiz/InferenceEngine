@@ -26,7 +26,7 @@ class StepRecord:
     # host time per phase (ms). Prefix copies are asynchronous, so their GPU time lands in the next phase that waits.
     admit_ms: float = 0.0  # policy.admit + KV allocation + prefix reuse at admission
     decode_ms: float = 0.0  # concurrent decodes, until the last token is host-ready
-    prefill_ms: float = 0.0  # prefill chunks (incl. reuse before a chunk and prefix-store registration)
+    prefill_ms: float = 0.0  # prefill chunks, host time (a non-final chunk is only launched, not waited for)
     retire_ms: float = 0.0  # releasing finished requests
 
 

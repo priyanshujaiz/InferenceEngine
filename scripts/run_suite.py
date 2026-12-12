@@ -101,6 +101,8 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=Path("results/runs/suite.json"))
     ap.add_argument("--oracle-cache", type=Path, default=Path(".cache/oracle"))
     ap.add_argument("--tiny", action="store_true", help="CPU tiny model (logic check only)")
+    ap.add_argument("--search", type=int, metavar="N",
+                    help="instead of the fixed suite: N search traces per family (harness.suite.search_suite)")
     ap.add_argument("--set", nargs="*", default=[], metavar="VARIANT.FIELD=VALUE",
                     help="override engine/config.py, e.g. optimized.budget_ms=140 ablation.yield_first=true")
     args = ap.parse_args()
@@ -116,7 +118,11 @@ def main() -> int:
     print(json.dumps(env), flush=True)
 
     public = json.loads(args.inputs.read_text(encoding="utf-8")) if args.inputs else None
-    traces = suite(public)
+    if args.search:
+        from harness.suite import search_suite
+        traces = search_suite(args.search)
+    else:
+        traces = suite(public)
     if args.only:
         unknown = set(args.only) - set(traces)
         if unknown:

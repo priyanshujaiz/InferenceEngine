@@ -93,6 +93,42 @@ def pressure_trace(seed: int, n_delayed: int | None = None) -> list[dict]:
     return reqs
 
 
+def burst_trace_light(seed: int) -> list[dict]:
+    """Light, sparse Burst: 1–6 requests, often alone on an idle engine (gaps of 0.5–2.5 s), short or mid prompts."""
+    rng = random.Random(f"burst-light-{seed}")
+    n = rng.randint(1, 6)
+    prompts: list[list[int]] = []
+    for _ in range(n):
+        if prompts and rng.random() < 0.25:
+            prompts.append(_prompt(rng, prompts))
+        else:
+            prompts.append([rng.randrange(VOCAB) for _ in range(rng.choice([rng.randint(1, 64), rng.randint(1, 512)]))])
+    t, arrivals = 0, []
+    for _ in range(n):
+        arrivals.append(min(MAX_OFFSET, t))
+        t += rng.choice([0, rng.randint(500, 2500)])
+    return [{"request_id": f"r{i}", "arrival_ms": a, "prompt_ids": p, "output_tokens": rng.randint(1, MAX_OUTPUT)}
+            for i, (p, a) in enumerate(zip(prompts, arrivals))]
+
+
+def pressure_trace_light(seed: int) -> list[dict]:
+    """Light Pressure: 1–4 delayed requests; steady prompts often long (still prefilling at the trigger) or short."""
+    rng = random.Random(f"pressure-light-{seed}")
+    steady_len = rng.choice([lambda: rng.randint(1, 16), lambda: rng.randint(400, MAX_PROMPT), lambda: rng.randint(1, 768)])
+    reqs = []
+    for i in range(4):
+        reqs.append({"request_id": f"r{i}", "arrival_ms": 0,
+                     "prompt_ids": [rng.randrange(VOCAB) for _ in range(steady_len())],
+                     "output_tokens": rng.randint(12, MAX_OUTPUT), "steady": True})
+    n = rng.randint(1, 4)
+    offsets = sorted([0] + [rng.choice([rng.randint(0, 200), rng.randint(200, MAX_OFFSET)]) for _ in range(n - 1)])
+    for j, off in enumerate(offsets):
+        reqs.append({"request_id": f"r{4 + j}", "arrival_ms": off,
+                     "prompt_ids": [rng.randrange(VOCAB) for _ in range(rng.randint(1, MAX_PROMPT))],
+                     "output_tokens": rng.randint(1, MAX_OUTPUT)})
+    return reqs
+
+
 def validate_trace(reqs: list[dict], pressure: bool) -> None:
     """Assert a trace is inside the official envelope."""
     assert 1 <= len(reqs) <= 24 and len({r["request_id"] for r in reqs}) == len(reqs)

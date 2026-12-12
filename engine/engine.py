@@ -194,8 +194,11 @@ class Engine:
                     self.active.remove(req)
                     self.paused.append(req)
                     paused_now += 1
-            else:
-                self._sync()  # the final chunk synchronized through int(); time the others honestly
+            elif self.policy.budget_ms is not None:
+                # only the step budget uses learned chunk costs, so only then wait to time the chunk honestly.
+                # Otherwise the step returns while the chunk runs and the next step's launches queue behind it,
+                # as in the baseline (a sync here left the GPU idle during each next forward's host launch).
+                self._sync()
             self.costs.observe_chunk((time.perf_counter() - t0) * 1000)
         prefill_ms = (time.perf_counter() - t_prefill) * 1000
         return emitted, paused_now, decode_ms, prefill_ms
