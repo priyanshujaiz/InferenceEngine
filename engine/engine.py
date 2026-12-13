@@ -67,10 +67,11 @@ class LiveRequest:
 
 class Engine:
     def __init__(self, context, policy: TwoClock, prefix_reuse: bool = True, prefix_store_mib: float = 1536.0,
-                 prefill_overlap: bool = False, output_reuse: bool = True, chunk_wait: str = "decoding"):
+                 prefill_overlap: bool = False, output_reuse: bool = True, chunk_wait: str = "decoding",
+                 prefill_graphs: bool = False):
         self.max_active = context.max_active
         self.runtime = get_runtime(context.target, context.max_active)
-        self.backend = ExactBackend(self.runtime)
+        self.backend = ExactBackend(self.runtime, prefill_graphs=prefill_graphs)
         self.kv = CacheManager(self.runtime.fwd)
         self.store = PrefixStore(int(prefix_store_mib * 2**20)) if prefix_reuse else None
         self.output_reuse = output_reuse and self.store is not None  # sub-flag of reuse

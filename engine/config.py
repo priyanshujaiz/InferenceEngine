@@ -9,7 +9,9 @@ Greedy output depends only on the prompt and our forwards are bit-identical to t
 store is created empty by every make_engine. The ablation turns reuse off: every chunk and every token is computed.
 Everything else is shared: graph decoders, concurrent decodes, the reference scheduling order, and the one-token fast
 path (`one_token_decode`: a whole one-token prompt is computed by a graph decoder beside the decodes instead of
-waiting for its turn in the prefill order; bit-identical, since it is the same arithmetic as a decode at position 0).
+waiting for its turn in the prefill order; bit-identical, since it is the same arithmetic as a decode at position 0),
+and `prefill_graphs` (every prefill chunk runs as piecewise CUDA graphs of its exact length 1..128, attention eager
+between pieces; no padding, so every matrix keeps the oracle's shape; bit-identical to the eager chunk forward).
 
 Off in both variants, still available as switches for experiments (scripts.run_suite --set variant.field=value):
 - `prefill_overlap`: chunks on their own stream beside the decodes. Exact, but on the T4 the step was only
@@ -24,6 +26,7 @@ OPTIMIZED = {
     "output_reuse": True,  # sub-flag of reuse: a repeated prompt commits the earlier output, decodes only the rest
     "prefix_store_mib": 1536.0,  # LRU cap for completed requests' KV kept for reuse
     "one_token_decode": True,  # whole one-token prompts computed by graph decoders beside the decodes (both variants)
+    "prefill_graphs": True,  # prefill chunks through exact-length piecewise graphs (both variants)
     "chunk_wait": "decoding",  # wait for a non-final chunk: "always", only while requests "decoding", or "never"
     "prefill_overlap": False,  # prefill chunks beside the decodes (dropped)
     "budget_ms": None,  # step budget (None = off): this step's chunk time + next step's decode time

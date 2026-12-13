@@ -1,7 +1,8 @@
 """Exact execution backend: runs the forwards a step plan asks for, with the oracle's shapes only.
 
 Every forward contains one request (Phase 2 decision, `docs/numerics.md`): 128-token prefill chunks through
-QwenForward, and one-token decodes through a single-request CUDA graph. The decodes of a step run concurrently, one
+QwenForward (or, with `prefill_graphs`, piecewise graphs of the chunk's exact length: the same kernels and shapes),
+and one-token decodes through a single-request CUDA graph. The decodes of a step run concurrently, one
 graph instance and one CUDA stream per request; their kernels are unchanged, so the results are bit-identical
 (measured on the T4). Tokens are read back in launch order, each as soon as its own stream has finished.
 
@@ -35,9 +36,11 @@ class Sequence(Protocol):
 
 
 class ExactBackend:
-    def __init__(self, runtime: Runtime):
+    def __init__(self, runtime: Runtime, prefill_graphs: bool = False):
         self.rt = runtime
         self.fwd = runtime.fwd
+        # prefill chunks through piecewise graphs of their exact length (bit-identical to the eager chunk forward)
+        self.chunk_graphs = runtime.chunk_graphs() if prefill_graphs else None
 
     def launch_chunk(self, seq: Sequence) -> tuple[bool, torch.Tensor]:
         """Launch the next prompt chunk of `seq` (up to 128 tokens) on the current stream, without waiting.
@@ -47,7 +50,11 @@ class ExactBackend:
         if seq.prefilled >= n:
             raise RuntimeError("prefill already finished")
         end = min(seq.prefilled + PREFILL_CHUNK, n)
-        logits = self.fwd.forward(seq.prompt[seq.prefilled:end], seq.cache)
+        g = self.chunk_graphs
+        if g is not None and g.supports(end - seq.prefilled):
+            logits = g.forward(seq.prompt[seq.prefilled:end], seq.cache)  # static buffer: argmax is queued right after
+        else:
+            logits = self.fwd.forward(seq.prompt[seq.prefilled:end], seq.cache)
         seq.prefilled = end
         return end == n, torch.argmax(logits)
 
