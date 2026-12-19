@@ -1,7 +1,7 @@
 """Run the public practice experiment and write results/practice.json.
 
-For each workload and variant: warm up, replay with a fresh engine, repeat for N trials, check every token
-against the oracle, print a summary and record the raw trials.
+For each workload: N trials, each running every variant in turn (interleaved, order rotated per trial); per run: warm
+up, replay with a fresh engine, check every token against the oracle; then print a summary and record the raw trials.
 
 Usage (from the repo root, on a T4):
     python -m scripts.run_practice --inputs /content/public-inputs.json
@@ -89,23 +89,28 @@ def main() -> int:
         pressure = workload == "pressure"
         steady = [r["request_id"] for r in requests if r.get("steady")] if pressure else None
         oracle = load_oracle(context, requests, args.oracle_cache, tag)
-        for variant in args.variants:
-            make = engine_factory(context, variant)
-            trials, summaries = [], []
-            for i in range(args.trials):
-                trial = timed_replay(make, requests, pressure=pressure, device=context.device)
+        makers = {v: engine_factory(context, v) for v in args.variants}
+        trials: dict = {v: [] for v in args.variants}
+        summaries: dict = {v: [] for v in args.variants}
+        for i in range(args.trials):
+            # Variants interleaved within each trial, so they share the GPU's thermal state, with the order rotated
+            # per trial, so no variant always runs on the hottest GPU (the T4 heats up and throttles on long traces).
+            k = i % len(args.variants)
+            for variant in args.variants[k:] + args.variants[:k]:
+                trial = timed_replay(makers[variant], requests, pressure=pressure, device=context.device)
                 s = summarize_trial(trial, oracle, steady)
-                trials.append(trial)
-                summaries.append(s)
+                trials[variant].append(trial)
+                summaries[variant].append(s)
                 print(f"{workload:8s} {variant:9s} trial {i + 1}: exact={s['exact_fraction']:.3f} "
                       f"makespan={fmt(s.get('makespan_ms'), ' ms')} p95_ttft={fmt(s.get('p95_ttft_ms'), ' ms')} "
                       f"p95_worst_gap={fmt(s.get('p95_worst_gap_ms'), ' ms')} "
                       f"peak={fmt(s.get('peak_allocated_mib'), ' MiB')} steps={trial.steps}"
                       + (f" ERROR={trial.error}" if trial.error else ""), flush=True)
-            agg = summarize_variant(summaries)
+        for variant in args.variants:
+            agg = summarize_variant(summaries[variant])
             all_exact &= agg["all_ok"] and agg["min_exact_fraction"] == 1.0
             rows.append((workload, variant, agg))
-            update_results(args.out, environment, workload, variant, trials)
+            update_results(args.out, environment, workload, variant, trials[variant])
 
     print("\nworkload  variant    exact(min)  makespan   p95 TTFT   p95 worst gap   peak MiB   (medians of trials)")
     for workload, variant, a in rows:
