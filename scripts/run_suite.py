@@ -105,6 +105,8 @@ def main() -> int:
     ap.add_argument("--tiny", action="store_true", help="CPU tiny model (logic check only)")
     ap.add_argument("--search", type=int, metavar="N",
                     help="instead of the fixed suite: N search traces per family (harness.suite.search_suite)")
+    ap.add_argument("--robustness", action="store_true",
+                    help="instead of the fixed suite: scripts/robustness.py's edge, unseen (seeds 7000-7009) and heaviest traces")
     ap.add_argument("--set", nargs="*", default=[], metavar="VARIANT.FIELD=VALUE",
                     help="override engine/config.py, e.g. optimized.budget_ms=140 ablation.yield_first=true")
     args = ap.parse_args()
@@ -120,7 +122,11 @@ def main() -> int:
     print(json.dumps(env), flush=True)
 
     public = json.loads(args.inputs.read_text(encoding="utf-8")) if args.inputs else None
-    if args.search:
+    if args.robustness:
+        from scripts.robustness import edge_traces, heaviest_traces
+        from harness.suite import search_suite
+        traces = {**edge_traces(), **search_suite(10, first_seed=7000), **heaviest_traces()}
+    elif args.search:
         from harness.suite import search_suite
         traces = search_suite(args.search)
     else:
