@@ -148,3 +148,23 @@ def test_full_graph_decode_body_matches_forward_on_cpu():
                 assert torch.equal(dec.step(tok, slot, cache), expected)
             assert cache.length == ref.length
         assert torch.equal(pool.k[1][2:3, :, :cache.length], cache.k[1][:, :, :cache.length])  # last slot used
+
+
+def test_graphed_chunk_pieces_match_forward_on_cpu():
+    """GraphedChunk's pieces (run eagerly) against the verified forward: every chunk of several prompts (first chunks,
+    later chunks with the offset mask, short final chunks), logits and KV bit-identical, shared buffers reused."""
+    from engine.graphs import GraphedChunk
+
+    fwd = QwenForward(tiny_context(dtype=torch.float16).target)
+    chunks = GraphedChunk(fwd, use_graphs=False)
+    with torch.inference_mode():
+        for prompt in PROMPTS + [list(range(500, 900))]:
+            ref, var = fwd.new_cache(len(prompt) + 2), fwd.new_cache(len(prompt) + 2)
+            for i in range(0, len(prompt), PREFILL_CHUNK):
+                x = torch.tensor(prompt[i:i + PREFILL_CHUNK])
+                assert chunks.supports(x.numel())
+                assert torch.equal(chunks.forward(x, var), fwd.forward(x, ref))
+            assert var.length == ref.length == len(prompt)
+            for layer in (0, len(ref.k) - 1):
+                assert torch.equal(var.k[layer][:, :, :ref.length], ref.k[layer][:, :, :ref.length])
+                assert torch.equal(var.v[layer][:, :, :ref.length], ref.v[layer][:, :, :ref.length])

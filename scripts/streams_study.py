@@ -9,8 +9,13 @@ achieved memory bandwidth above the ~160 GB/s of one decode, or whether the T4's
 2. Timing: one decode for each of N requests (N = 1, 2, 3, 4, 8), sequentially on one stream vs concurrently on N
    streams, with piecewise graphs and with full-step graphs; rounds interleaved; host issue time (until the last
    launch returns) reported separately from total time; concurrent logits checked bit-for-bit against sequential.
+   Also (Phase 4 decode-scaling diagnosis): CUDA-event time per round (GPU timeline from the first launch to the
+   last stream's end; it includes GPU idle time while the host is still launching), and the engine's real decode
+   path (`ExactBackend.decode`: piecewise graphs + per-stream argmax + host reads, N = 1–8) in the same rounds.
+   Host-launch bound shows as issue ≈ total, and as full graphs (one launch per decode) far below piecewise.
+   A pure-Python loop timed before and after gives a CPU-speed reference for comparing Colab machines.
 
-    python -m scripts.streams_study --inputs /content/public-inputs.json [--decodes 24] [--rounds 15]
+    python -m scripts.streams_study --inputs /content/public-inputs.json [--decodes 24] [--rounds 15] [--out ...]
 """
 
 from __future__ import annotations
@@ -21,11 +26,14 @@ import json
 import statistics
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import torch
 
+from engine.backend import ExactBackend
 from engine.graphs import FullGraphDecode, GraphedDecode
 from engine.model import QwenForward
+from engine.runtime import get_runtime
 from scripts.graph_study import CAPACITY, sm_clock
 from scripts.numerics_study import Stats, chunks_of, reference, study_requests
 
@@ -55,6 +63,18 @@ class Streams:
         for s in self.streams[:len(fns)]:
             cur.wait_stream(s)
         return out, issue
+
+
+def cpu_probe_ms() -> float:
+    """Median time of a fixed pure-Python loop: a host-speed reference (launch cost scales with it)."""
+    times = []
+    for _ in range(5):
+        t = time.perf_counter()
+        x = 0
+        for i in range(200_000):
+            x += i & 7
+        times.append((time.perf_counter() - t) * 1000)
+    return statistics.median(times)
 
 
 def main() -> int:
@@ -103,6 +123,7 @@ def main() -> int:
         del refs
 
         # 2. timing: sequential vs concurrent ------------------------------------------------------------------
+        res["cpu_probe_ms_before"] = cpu_probe_ms()
         res["clock_before"] = sm_clock() if cuda else "cpu"
         print(f"SM clock before timing: {res['clock_before']}", flush=True)
         gen = torch.Generator().manual_seed(0)
@@ -123,6 +144,11 @@ def main() -> int:
             for c, L in zip(caches, lengths):
                 c.length = L
 
+        # the engine's own decode path: its runtime (piecewise decoders + streams) and backend, same caches
+        backend = ExactBackend(get_runtime(ctx.target, 8))
+        seqs = [SimpleNamespace(prompt=torch.zeros(L, dtype=torch.long, device=dev), prefilled=L, tokens=[42], cache=c)
+                for c, L in zip(caches, lengths)]
+
         variants = {}
         for k in (1, 2, 3, 4, 8):
             pf = [lambda d=d, c=c: d.step([42], [c])[0] for d, c in zip(piece[:k], caches[:k])]
@@ -130,21 +156,35 @@ def main() -> int:
             for kind, fns in (("piecewise", pf), ("full", ff)):
                 variants[f"{kind} N={k} sequential"] = (fns, False)
                 variants[f"{kind} N={k} concurrent"] = (fns, True)
+            variants[f"engine N={k} concurrent"] = (seqs[:k], None)
         times = {name: [] for name in variants}
         issues = {name: [] for name in variants}
+        gpu = {name: [] for name in variants}
         mismatch = {}
         for r in range(args.rounds + 2):
             seq_out = {}
             for name, (fns, conc) in variants.items():
                 reset()
                 sync()
+                if cuda:
+                    ev0, ev1 = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+                    ev0.record()
                 t = time.perf_counter()
-                outs, issue = streams.run(fns, concurrent=conc)
+                if conc is None:  # engine path: tokens are read back on the host inside the generator
+                    outs = [tok for _, tok in backend.decode(fns)]
+                    issue = (time.perf_counter() - t) * 1000
+                else:
+                    outs, issue = streams.run(fns, concurrent=conc)
+                if cuda:
+                    ev1.record()
                 sync()
                 total = (time.perf_counter() - t) * 1000
                 if r >= 2:
                     times[name].append(total)
                     issues[name].append(issue)
+                    gpu[name].append(ev0.elapsed_time(ev1) if cuda else total)
+                if conc is None:
+                    continue
                 key = name.rsplit(" ", 1)[0]
                 if not conc:
                     seq_out[key] = [o.clone() for o in outs]
@@ -152,16 +192,20 @@ def main() -> int:
                     same = all(torch.equal(a, b) for a, b in zip(seq_out[key], outs))
                     mismatch[key] = mismatch.get(key, 0) + (not same)
         res["clock_after"] = sm_clock() if cuda else "cpu"
+        res["cpu_probe_ms_after"] = cpu_probe_ms()
         res["timing_ms"] = {k: {"median": statistics.median(v), "min": min(v), "max": max(v),
-                                "issue_median": statistics.median(issues[k])} for k, v in times.items()}
+                                "issue_median": statistics.median(issues[k]),
+                                "gpu_event_median": statistics.median(gpu[k])} for k, v in times.items()}
         res["concurrent_vs_sequential_rounds_differing"] = mismatch
-        print(f"{'variant':<28} {'total ms':>9} {'per decode':>11} {'issue ms':>9} {'max':>7}")
+        print(f"{'variant':<28} {'total ms':>9} {'per decode':>11} {'issue ms':>9} {'gpu ev ms':>10} {'max':>7}")
         for k, v in res["timing_ms"].items():
             nreq = int(k.split("N=")[1].split()[0])
-            print(f"{k:<28} {v['median']:9.2f} {v['median'] / nreq:11.2f} {v['issue_median']:9.2f} {v['max']:7.2f}",
-                  flush=True)
+            print(f"{k:<28} {v['median']:9.2f} {v['median'] / nreq:11.2f} {v['issue_median']:9.2f}"
+                  f" {v['gpu_event_median']:10.2f} {v['max']:7.2f}", flush=True)
         print("concurrent rounds whose logits differ from sequential:", mismatch, flush=True)
         print(f"SM clock after timing: {res['clock_after']}", flush=True)
+        print(f"CPU probe (pure-Python loop) before / after: {res['cpu_probe_ms_before']:.1f} /"
+              f" {res['cpu_probe_ms_after']:.1f} ms", flush=True)
 
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(res, indent=1))

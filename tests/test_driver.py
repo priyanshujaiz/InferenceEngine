@@ -108,3 +108,16 @@ def test_deadline():
     trial = replay(engine, [req("a", 0, out=200)], clock=clock, sleep=clock.sleep, deadline_ms=5000)
     assert not trial.ok and "TimeoutError" in trial.error
     assert isinstance(trial, Trial)
+
+
+def test_step_times_and_worst_gap_explanation():
+    from harness.metrics import explain_worst_gap
+
+    trial, _ = run([req("a", 0, out=3), req("b", 0, out=1), req("c", 30, out=1)])
+    assert trial.ok, trial.error
+    assert trial.step_ms == [(0.0, 10.0), (10.0, 20.0), (20.0, 30.0), (30.0, 40.0)]
+    assert trial.commit_ms["a"] == [10.0, 20.0, 30.0]
+    g = explain_worst_gap(trial, "a")
+    assert g["gap_ms"] == 10.0 and g["token_index"] == 1
+    assert g["from_step"] == 0 and [s["index"] for s in g["steps"]] == [0, 1]
+    assert all("engine" not in s for s in g["steps"])  # EchoEngine keeps no counters

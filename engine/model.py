@@ -172,10 +172,12 @@ class QwenForward:
             return list(self.lm.lm_head(h[:, [b - 1 for _, b in bounds]])[0])
         raise ValueError(f"unknown head mode {head!r}")
 
-    def forward(self, input_ids: torch.Tensor, cache: KVCache, *, last_only: bool = False) -> torch.Tensor:
+    def forward(self, input_ids: torch.Tensor, cache: KVCache, *, last_only: bool = False,
+                all_rows: bool = False) -> torch.Tensor:
         """Run `input_ids` (1-D) after the tokens already in `cache`; return the last position's logits (vocab,).
 
-        `last_only=True` runs the LM head on the last position only instead of every position (as HF does)."""
+        `last_only=True` runs the LM head on the last position only instead of every position (as HF does).
+        `all_rows=True` returns every position's logits (T, vocab) from the same full-width LM head (studies only)."""
         t = input_ids.numel()
         offset = cache.length
         position_ids = (torch.arange(t, device=input_ids.device) + offset).unsqueeze(0)
@@ -199,4 +201,5 @@ class QwenForward:
         h = self.inner.norm(h)
         if last_only:
             return self.lm.lm_head(h[:, -1:])[0, -1]
-        return self.lm.lm_head(h)[0, -1]  # full-width LM head, as the oracle computes it
+        logits = self.lm.lm_head(h)[0]  # full-width LM head, as the oracle computes it
+        return logits if all_rows else logits[-1]
