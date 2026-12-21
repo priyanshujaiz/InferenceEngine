@@ -56,7 +56,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--inputs", type=Path, required=True)
     parser.add_argument("--out", type=Path, default=Path("results/practice.json"))
-    parser.add_argument("--variants", nargs="+", default=["baseline"], choices=VARIANTS)
+    parser.add_argument("--variants", nargs="+", default=list(VARIANTS), choices=VARIANTS)
     parser.add_argument("--workloads", nargs="+", default=list(WORKLOADS), choices=WORKLOADS)
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--tiny", action="store_true", help="CPU dry run with the tiny random model")
