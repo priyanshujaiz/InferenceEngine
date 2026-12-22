@@ -3,8 +3,9 @@
 For each workload: N trials, each running every variant in turn (interleaved, order rotated per trial); per run: warm
 up, replay with a fresh engine, check every token against the oracle; then print a summary and record the raw trials.
 
-Usage (from the repo root, on a T4):
-    python -m scripts.run_practice --inputs /content/public-inputs.json
+Usage (from the repo root, on a T4 with the pinned environment; tokenizes the public workloads to public-inputs.json
+first if that file is missing; a full run replaces results/practice.json):
+    python -m scripts.run_practice
 CPU dry run with the tiny random model (logic check only, not a valid result):
     python -m scripts.run_practice --inputs public-inputs.json --tiny --out /tmp/practice-tiny.json
 """
@@ -54,7 +55,8 @@ def fmt(x, unit="") -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--inputs", type=Path, required=True)
+    parser.add_argument("--inputs", type=Path, default=Path("public-inputs.json"),
+                        help="tokenized public workloads; created from public-workloads.json if missing")
     parser.add_argument("--out", type=Path, default=Path("results/practice.json"))
     parser.add_argument("--variants", nargs="+", default=list(VARIANTS), choices=VARIANTS)
     parser.add_argument("--workloads", nargs="+", default=list(WORKLOADS), choices=WORKLOADS)
@@ -81,7 +83,19 @@ def main() -> int:
         environment = get_environment()
     print(json.dumps(environment))
 
+    if not args.inputs.exists():  # tokenize the public workloads with the organizer's converter (pinned tokenizer)
+        from transformers import AutoTokenizer
+
+        from benchmark.prepare_inputs import PUBLIC_DATA, TARGET, TARGET_REVISION, prepare
+
+        tokenizer = AutoTokenizer.from_pretrained(TARGET, revision=TARGET_REVISION)
+        prepared = prepare(json.loads(PUBLIC_DATA.read_text(encoding="utf-8")), tokenizer)
+        args.inputs.write_text(json.dumps(prepared, indent=2) + "\n", encoding="utf-8")
+        print(f"tokenized {PUBLIC_DATA.name} -> {args.inputs}")
     inputs = json.loads(args.inputs.read_text(encoding="utf-8"))
+    if set(args.workloads) == set(WORKLOADS) and set(args.variants) == set(VARIANTS) and args.out.exists():
+        args.out.unlink()  # a full run replaces the file (no trials from an earlier run or environment are kept)
+        print(f"replacing {args.out}")
     all_exact = True
     rows = []
     for workload in args.workloads:
