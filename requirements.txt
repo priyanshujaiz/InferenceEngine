@@ -1,0 +1,2 @@
+# No additional dependencies: the supplied judge environment (torch 2.12.0+cu126, transformers 5.15.1) is sufficient.
+# scripts/report_figures.py (report figures only, not the engine) also needs matplotlib.
