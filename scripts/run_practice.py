@@ -64,6 +64,8 @@ def main() -> int:
     parser.add_argument("--tiny", action="store_true", help="CPU dry run with the tiny random model")
     parser.add_argument("--oracle-cache", type=Path, default=Path(".cache/oracle"))
     args = parser.parse_args()
+    if args.tiny and args.out == Path(parser.get_default("out")):
+        parser.error("--tiny needs an explicit --out (it must not replace the official results/practice.json)")
 
     if args.tiny:
         from harness.context import TARGET_REVISION
