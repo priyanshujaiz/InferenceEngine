@@ -16,6 +16,7 @@ import json
 import random
 import statistics
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import torch
@@ -38,8 +39,8 @@ def main() -> int:
     fwd, backend = rt.fwd, ExactBackend(rt)
     kv = CacheManager(fwd)
     rng = random.Random(0)
-    vocab = ctx.eos_id
-    ids = [0, 1, 17, 21, vocab - 1, ctx.eos_id] + [rng.randrange(vocab) for _ in range(args.ids - 6)]
+    ordinary = ctx.eos_id  # ordinary token IDs are 0 .. eos_id - 1; special IDs above EOS are not sampled
+    ids = [0, 1, 17, 21, ordinary - 1, ctx.eos_id] + [rng.randrange(ordinary) for _ in range(args.ids - 6)]
 
     def seq(tok: int, name: str):
         cache = kv.allocate(name, 2)
@@ -96,6 +97,7 @@ def main() -> int:
     print(f"token IDs checked: {len(ids)}; mismatches (eager vs graph): {mismatches}")
     for m, v in res["timing_ms"].items():
         print(f"8 one-token prompts, {m:<18} host {v['host_median']:7.1f} ms   gpu {v['gpu_median']:7.1f} ms")
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     with open(args.out, "w") as f:
         json.dump(res, f)
     ok = not any(mismatches.values())

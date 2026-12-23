@@ -21,7 +21,6 @@ achieved memory bandwidth above the ~160 GB/s of one decode, or whether the T4's
 from __future__ import annotations
 
 import argparse
-import contextlib
 import json
 import statistics
 import time
@@ -92,8 +91,7 @@ def main() -> int:
         ctx, env = tiny_context(dtype=torch.float16), {"gpu": "cpu-tiny"}
     else:
         from harness.context import environment, load_context
-        ctx, env = load_context(), None
-        env = environment()
+        ctx, env = load_context(), environment()
     fwd = QwenForward(ctx.target)
     dev = fwd.device
     cuda = dev.type == "cuda"
@@ -136,9 +134,7 @@ def main() -> int:
                 fwd.forward(chunk, c)
             caches.append(c)
         piece = [GraphedDecode(fwd, 1) for _ in range(8)]
-        full = [FullGraphDecode(fwd, pool, lengths=[L]) for L in lengths]
-        if not cuda:
-            full = [FullGraphDecode(fwd, pool, use_graphs=False) for _ in lengths]
+        full = [FullGraphDecode(fwd, pool, lengths=[L]) for L in lengths]  # eager on CPU (no graphs captured)
 
         def reset():
             for c, L in zip(caches, lengths):
