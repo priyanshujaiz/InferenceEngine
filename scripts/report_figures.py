@@ -1,7 +1,8 @@
 """Report table and figures from results/practice.json (the official practice run).
 
 Writes to results/figures/:
-  practice-table.md        per workload and variant: exact fraction (min), makespan, p95 TTFT, p95 worst gap, peak MiB
+  practice-table.md        per workload and variant: exact fraction against the baseline's tokens (min; run_practice
+                           checks the baseline against the oracle), makespan, p95 TTFT, p95 worst gap, peak MiB
                            (medians of the 3 trials, judge definitions), and the ratio B / 2T against the baseline
   burst-ttft.png           Burst: TTFT per request in release order, median of 3 trials, min–max whiskers
   pressure-timelines.png   Pressure: steady streams' tokens over time per variant (the trial with the median worst gap),
@@ -52,7 +53,8 @@ def p95_gap(trial, steady):
 
 
 def table(doc, inputs) -> str:
-    rows = ["| workload | variant | exact (min) | makespan ms | p95 TTFT ms | p95 worst gap ms | peak MiB | ratio B/2T |",
+    rows = ["| workload | variant | exact vs baseline (min) | makespan ms | p95 TTFT ms | p95 worst gap ms | peak MiB "
+            "| ratio B/2T |",
             "|---|---|---|---|---|---|---|---|"]
     for w in ("burst", "pressure"):
         reqs = inputs[w]
