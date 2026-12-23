@@ -118,6 +118,3 @@ class TwoClock:
                 break  # budget reached: keep prefill in admission order, do not skip ahead
         self._steps_since_chunk = 0 if chunks else self._steps_since_chunk + 1
         return StepPlan(decode=decode, prefill=chunks, first=first)
-
-
-BaselineOrder = TwoClock  # all switches off = the reference engine's order
