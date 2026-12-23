@@ -187,9 +187,9 @@ class Engine:
                     paused_now += 1
         return emitted, paused_now
 
-    def _serial(self, plan, emit) -> tuple[int, int, float, float]:
+    def _serial(self, plan, emit) -> tuple[int, int, int, float, float]:
         """Phase 3 order: the decodes (concurrently), then the prefill chunks one after another."""
-        emitted, paused_now = 0, 0
+        emitted, paused_now, chunks_run = 0, 0, 0
         t0 = time.perf_counter()
         emitted_d, paused_d = self._read(self.backend.launch_decodes(plan.decode + plan.first), emit)
         emitted += emitted_d
@@ -207,6 +207,7 @@ class Engine:
                 continue
             t0 = time.perf_counter()
             token, boundary = self.backend.prefill_chunk(req)
+            chunks_run += 1
             if self.store is not None:
                 self.store.register(req.request_id, req.cache, req.prompt_ids, req.prefilled, boundary)
             if token is not None:
@@ -226,9 +227,9 @@ class Engine:
                 self._sync()
             self.costs.observe_chunk((time.perf_counter() - t0) * 1000)
         prefill_ms = (time.perf_counter() - t_prefill) * 1000
-        return emitted, paused_now, decode_ms, prefill_ms
+        return emitted, paused_now, chunks_run, decode_ms, prefill_ms
 
-    def _overlapped(self, plan, emit) -> tuple[int, int, float, float]:
+    def _overlapped(self, plan, emit) -> tuple[int, int, int, float, float]:
         """Prefill concurrency: launch the decodes, then the prefill chunks on the prefill stream, and only then
         wait for tokens, so the chunks run beside the decodes. The step ends when both have finished (no GPU work
         is left running across `step` calls). Same forwards, same kernels: only their order on the GPU changes."""
@@ -273,7 +274,7 @@ class Engine:
         prefill_ms = (time.perf_counter() - t_prefill) * 1000
         if launched:
             self.costs.observe_chunk((time.perf_counter() - t0) * 1000 / len(launched))
-        return emitted, paused_now, decode_ms, prefill_ms
+        return emitted, paused_now, len(launched), decode_ms, prefill_ms
 
     def step(self, arrivals: list[dict], emit: Callable[[str, int], None]) -> None:
         start = self.counters.now_ms()
@@ -293,7 +294,7 @@ class Engine:
 
             admit_ms = self.counters.now_ms() - start
             run = self._overlapped if self.prefill_overlap else self._serial
-            emitted_now, paused_now, decode_ms, prefill_ms = run(plan, emit)
+            emitted_now, paused_now, chunks_run, decode_ms, prefill_ms = run(plan, emit)
             emitted += emitted_now
             emitted += self._follow(emit)  # sources that decoded in this step
 
@@ -309,7 +310,7 @@ class Engine:
         self.active = [r for r in self.active if not r.done]
         retire_ms = (time.perf_counter() - t_retire) * 1000
         self.counters.record(start_ms=start, duration_ms=self.counters.now_ms() - start, decodes=len(plan.decode),
-                             prefill_chunks=len(plan.prefill), admitted=len(admit), queued=len(self.queue),
+                             prefill_chunks=chunks_run, admitted=len(admit), queued=len(self.queue),
                              active=len(self.active), emitted=emitted, paused=paused_now,
                              reused_tokens=self._reused_now, chunks_skipped=self._skipped_now,
                              output_reused=self._output_reused_now, one_token_prefills=len(plan.first),

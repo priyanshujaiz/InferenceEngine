@@ -171,6 +171,29 @@ def test_repeat_after_completion_uses_retained_kv():
     assert engine.counters.steps[-1].chunks_skipped == 2 and engine.counters.steps[-1].output_reused == 0
 
 
+@pytest.mark.parametrize("trace", ["identical_pair", "reuse_trace"])
+def test_chunk_counter_counts_only_computed_chunks(trace):
+    """Per-step `prefill_chunks` counts chunks that ran: with reuse on, run + skipped equals the ablation's chunks.
+    In the identical pair the second prompt is planned for a chunk but wholly copied at its turn (no forward)."""
+    ctx = tiny_context()
+    if trace == "identical_pair":
+        p = [random.Random(11).randrange(151_000) for _ in range(256)]
+        requests = [{"request_id": r, "arrival_ms": 0, "prompt_ids": list(p), "output_tokens": 3} for r in "ab"]
+    else:
+        requests = reuse_trace()
+    totals = {}
+    for variant in ("optimized", "ablation"):
+        engine = submission.make_engine(ctx, variant)
+        trial = replay(engine, requests)
+        assert trial.ok, trial.error
+        assert trial.token_ids == oracle_for_requests(ctx.target, "cpu", requests)
+        steps = engine.counters.steps
+        totals[variant] = (sum(s.prefill_chunks for s in steps), sum(s.chunks_skipped for s in steps))
+    (run, skipped), (abl_run, abl_skipped) = totals["optimized"], totals["ablation"]
+    assert abl_skipped == 0 and skipped > 0
+    assert run + skipped == abl_run
+
+
 def test_prefix_store_is_bounded_and_fresh_per_engine():
     ctx = tiny_context()
     rng = random.Random(4)
