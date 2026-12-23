@@ -86,7 +86,7 @@ def diagnose(trial, steady: list[str]) -> dict:
 
 
 def noise_check(row: dict, key: str) -> dict | None:
-    """'Worse beyond noise' (PHASES.md D4): optimized's median metric more than 10 % worse than the ablation's."""
+    """'Worse beyond noise': optimized's median metric more than 10 % worse than the ablation's."""
     v = row["variants"]
     if "optimized" not in v or "ablation" not in v or key not in v["optimized"] or key not in v["ablation"]:
         return None
@@ -149,7 +149,7 @@ def main() -> int:
         makers = {v: engine_factory(context, v) for v in args.variants}
         summaries: dict = {v: [] for v in args.variants}
         orders = []
-        for i in range(args.trials):  # variants interleaved within each trial (D4: same thermal state), and the
+        for i in range(args.trials):  # variants interleaved within each trial (same thermal state), and the
             k = i % len(args.variants)  # order rotated per trial, so no variant always runs on the hottest GPU
             orders.append(args.variants[k:] + args.variants[:k])
             for variant in orders[-1]:

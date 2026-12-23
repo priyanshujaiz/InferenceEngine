@@ -1,6 +1,6 @@
 """Variant settings for make_engine. The ablation differs from the optimized variant in exactly one mechanism.
 
-Primary mechanism (Phase 4, decided 2026-12-11): **reuse** (`reuse`). KV computed earlier in the same replay is
+Primary mechanism (chosen 2026-12-11 by measurement): **reuse** (`reuse`). KV computed earlier in the same replay is
 copied instead of recomputed: prompt prefixes that end on a 128-token chunk boundary, or a whole repeated prompt (its
 first token is then the stored boundary token). With `output_reuse` (a sub-flag, so it can be turned off alone), an
 exact repeat of a prompt seen earlier in the replay commits that request's output tokens (at most 8 per step, as soon as

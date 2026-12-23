@@ -13,7 +13,7 @@
     copy of its KV. Off (the ablation), every chunk and every decode is computed.
 
     Prefill concurrency (`prefill_overlap`, off in both variants): the chunks are launched on their own stream right
-    after the decodes, so they run beside them; off, they run after the decodes (Phase 3 order).
+    after the decodes, so they run beside them; off, they run after the decodes (the reference order).
 
 Everything request-specific lives in this object (queue, live and paused requests, CacheManager, PrefixStore,
 policy state, counters), so every `make_engine` starts empty. Shared per-process resources (graph decoders,
@@ -188,7 +188,7 @@ class Engine:
         return emitted, paused_now
 
     def _serial(self, plan, emit) -> tuple[int, int, int, float, float]:
-        """Phase 3 order: the decodes (concurrently), then the prefill chunks one after another."""
+        """Reference order: the decodes (concurrently), then the prefill chunks one after another."""
         emitted, paused_now, chunks_run = 0, 0, 0
         t0 = time.perf_counter()
         emitted_d, paused_d = self._read(self.backend.launch_decodes(plan.decode + plan.first), emit)

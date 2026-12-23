@@ -12,7 +12,8 @@ is slow enough to belong in warmup, so the first `make_engine` for a model build
 
 The decoders' and chunk graphs' static buffers carry activations of the last forward they ran. They are always
 overwritten before being read, and `reset()` (called by every `make_engine`) also zero-fills them, so no mutable
-execution state is carried from one engine instance to the next. KV caches are not part of the runtime; each engine owns its own.
+execution state is carried from one engine instance to the next. KV caches are not part of the runtime; each engine
+owns its own.
 """
 
 from __future__ import annotations
