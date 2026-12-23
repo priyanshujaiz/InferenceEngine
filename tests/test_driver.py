@@ -110,6 +110,16 @@ def test_deadline():
     assert isinstance(trial, Trial)
 
 
+
+def test_deadline_after_last_step():
+    """The last step completes every budget but ends after the deadline: the replay still fails."""
+    clock = FakeClock()
+    engine = EchoEngine(clock, step_ms=4000.0)
+    trial = replay(engine, [req("a", 0, out=2)], clock=clock, sleep=clock.sleep, deadline_ms=5000)
+    assert trial.token_ids["a"] == [0, 1] and trial.steps == 2
+    assert not trial.ok and "TimeoutError" in trial.error
+
+
 def test_step_times_and_worst_gap_explanation():
     from harness.metrics import explain_worst_gap
 
