@@ -54,3 +54,12 @@ def test_results_file_roundtrip(tmp_path):
 
     with pytest.raises(ValueError):
         update_results(path, {**env, "gpu": "A100"}, "burst", "baseline", [make_trial()])
+
+
+def test_validate_reports_differing_request_ids():
+    trial = {"peak_allocated_mib": 1.0, "token_ids": {"a": [1], "b": [2]}, "scheduled_arrival_ms": {"a": 0.0, "b": 0.0},
+             "commit_ms": {"a": [5.0]}}  # b's commit times missing
+    doc = {"environment": {"gpu": "g", "torch": "t", "transformers": "x", "target_revision": "r"},
+           "workloads": {"burst": {"baseline": {"trials": [trial]}}}}
+    problems = validate(doc, complete=False, trials=1)
+    assert problems == ["workloads.burst.baseline.trials[0]: request IDs differ between fields"]

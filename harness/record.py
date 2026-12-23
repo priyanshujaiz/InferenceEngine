@@ -76,7 +76,7 @@ def validate(doc: dict, *, complete: bool = True, trials: int = 3) -> list[str]:
                 ids = set(t["token_ids"])
                 if set(t["scheduled_arrival_ms"]) != ids or set(t["commit_ms"]) != ids:
                     problems.append(f"{where}: request IDs differ between fields")
-                for rid in ids:
+                for rid in ids & set(t["commit_ms"]):
                     if len(t["commit_ms"][rid]) != len(t["token_ids"][rid]):
                         problems.append(f"{where}: {rid} has {len(t['token_ids'][rid])} tokens but "
                                         f"{len(t['commit_ms'][rid])} commit times")
