@@ -1,4 +1,6 @@
-"""Piecewise CUDA graphs for a decode step of a fixed number of requests.
+"""CUDA graphs for the engine's forwards: piecewise graphs for decodes (GraphedDecode) and for prefill chunks of every
+exact length (GraphedChunk), plus a full-step decode graph per KV length measured by the studies (FullGraphDecode, not
+used by the engine).
 
 Attention over a variable-length KV cache cannot be captured in a CUDA graph without changing its kernel (padding
 plus a mask). So, as in vLLM's piecewise graphs, everything *between* two attention calls is one captured graph:

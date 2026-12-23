@@ -220,10 +220,11 @@ class Engine:
                     paused_now += 1
             elif self.policy.budget_ms is not None or self.chunk_wait == "always" or (
                     self.chunk_wait == "decoding" and any(r.tokens for r in self.active)):
-                # Wait for a non-final chunk only while other requests are decoding (measured: Pressure gaps ~10 %
-                # shorter on the 4060 with the wait) or when the step budget needs honest chunk timing. In a pure
-                # prefill phase the step returns while the chunk runs and the next chunk's launches queue behind it,
-                # as in the baseline, so the GPU does not idle during each host launch (a lone request's prefill).
+                # Wait for a non-final chunk only while other requests are decoding (Pressure gaps ~10 % shorter with
+                # the wait on the 4060; on the T4 the three chunk_wait settings were equal within noise) or when the
+                # step budget needs honest chunk timing. In a pure prefill phase the step returns while the chunk
+                # runs and the next chunk's launches queue behind it, as in the baseline, so the GPU does not idle
+                # during each host launch (a lone request's prefill).
                 self._sync()
             self.costs.observe_chunk((time.perf_counter() - t0) * 1000)
         prefill_ms = (time.perf_counter() - t_prefill) * 1000

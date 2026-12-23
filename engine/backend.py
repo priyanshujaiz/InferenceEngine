@@ -6,12 +6,12 @@ and one-token decodes through a single-request CUDA graph. The decodes of a step
 graph instance and one CUDA stream per request; their kernels are unchanged, so the results are bit-identical
 (measured on the T4). Tokens are read back in launch order, each as soon as its own stream has finished.
 
-Launching and reading are separate (`launch_decodes`, `read_decodes`, `launch_chunk`), so a step can launch the decodes,
-then a prefill chunk on its own stream, and only then wait for tokens: the chunk runs beside the decodes instead of
-after them. Each forward still runs its own unchanged kernels; only the order on the GPU changes.
+Launching and reading are separate (`launch_decodes`, `read_decodes`, `launch_chunk`). The engine's `prefill_overlap`
+experiment (off in both variants) uses this to launch the decodes, then a prefill chunk on its own stream, and only
+then wait for tokens; each forward still runs its own unchanged kernels. With it off, a step reads the decodes' tokens
+first and then runs its prefill chunk.
 
-This module only executes. Which requests decode or prefill, and in what order, is the scheduler's decision; a
-batched backend could later implement the same two methods.
+This module only executes. Which requests decode or prefill, and in what order, is the scheduler's decision.
 """
 
 from __future__ import annotations

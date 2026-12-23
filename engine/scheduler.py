@@ -4,7 +4,7 @@ A step is planned in two parts. `admit(state)` picks queued or paused requests f
 them (allocating KV and applying prefix reuse). `work(state)` then picks the decodes and prefill chunks; the engine
 runs the decodes first (concurrently), then the chunks in order.
 
-TwoClock has three switches. With all of them off it is the reference engine's order exactly (FIFO admission up to
+TwoClock has four switches. With all of them off it is the reference engine's order exactly (FIFO admission up to
 `max_active`; decode every request that was already decoding, in admission order; one chunk for the oldest admitted
 request still in prefill).
 
@@ -26,7 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Protocol
 
-# T4 priors (docs/numerics.md): n concurrent single-request graph decodes, one 128-token chunk; host overhead per step
+# T4 priors (docs/numerics.md): n concurrent single-request graph decodes, one 128-token chunk
 T4_DECODE_MS = {0: 0.0, 1: 21.0, 2: 36.0, 3: 52.0, 4: 67.0, 5: 83.0, 6: 99.0, 7: 115.0, 8: 131.0}
 T4_CHUNK_MS = 36.0
 
