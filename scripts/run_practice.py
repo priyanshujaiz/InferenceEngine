@@ -95,7 +95,8 @@ def main() -> int:
         args.inputs.write_text(json.dumps(prepared, indent=2) + "\n", encoding="utf-8")
         print(f"tokenized {PUBLIC_DATA.name} -> {args.inputs}")
     inputs = json.loads(args.inputs.read_text(encoding="utf-8"))
-    if set(args.workloads) == set(WORKLOADS) and set(args.variants) == set(VARIANTS) and args.out.exists():
+    full_run = set(args.workloads) == set(WORKLOADS) and set(args.variants) == set(VARIANTS)
+    if full_run and args.out.exists():
         args.out.unlink()  # a full run replaces the file (no trials from an earlier run or environment are kept)
         print(f"replacing {args.out}")
     all_exact = True
@@ -134,12 +135,16 @@ def main() -> int:
               f"{fmt(a.get('median_p95_ttft_ms')):>9s}  {fmt(a.get('median_p95_worst_gap_ms')):>13s}  "
               f"{fmt(a.get('max_peak_allocated_mib')):>9s}")
 
-    problems = validate(json.loads(args.out.read_text(encoding="utf-8")), complete=False, trials=args.trials)
+    # a full run on the target must hold the brief's complete format (every workload and variant, 3 trials each);
+    # a tiny CPU dry run is a logic check only (no GPU memory), so its format problems are printed but do not fail it
+    strict = full_run and not args.tiny
+    problems = validate(json.loads(args.out.read_text(encoding="utf-8")), complete=strict,
+                        trials=3 if strict else args.trials)
     print(f"\nwrote {args.out}" + ("" if not problems else f" with {len(problems)} format problems:"))
     for p in problems[:20]:
         print("  -", p)
     print("ALL EXACT" if all_exact else "NOT EXACT: see trials above")
-    return 0 if all_exact else 1
+    return 0 if all_exact and (args.tiny or not problems) else 1
 
 
 if __name__ == "__main__":
