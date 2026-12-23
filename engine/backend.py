@@ -30,6 +30,7 @@ class Sequence(Protocol):
     """What the backend needs from a request."""
 
     prompt: torch.Tensor  # prompt token IDs on the device
+    prompt_ids: list[int]  # the same prompt token IDs on the host (read for a whole one-token prompt)
     prefilled: int  # prompt tokens already in the cache
     tokens: list[int]  # committed output tokens
     cache: KVCache
