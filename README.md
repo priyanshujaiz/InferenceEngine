@@ -46,9 +46,9 @@ script is for the report only and is not an engine dependency.
 ## Judge adapter
 
 [submission.py](submission.py) exports `make_engine(context, variant)` for `"optimized"` and `"ablation"`. Every
-call returns a fresh `engine.engine.Engine`: its queue, KV caches and prefix store start empty. Only immutable,
-per-process resources are kept between calls: the forward pass over `context.target`'s weights, the CUDA graphs and
-the CUDA streams. The variants' settings are in [engine/config.py](engine/config.py). The ablation differs in
+call returns a fresh `engine.engine.Engine`: its queue, KV caches and prefix store start empty. Only per-process
+resources are kept between calls: the forward pass over `context.target`'s weights, the CUDA graphs and the CUDA
+streams. They hold no request state, and the graphs' static buffers are zeroed on every call. The variants' settings are in [engine/config.py](engine/config.py). The ablation differs in
 exactly one mechanism: `reuse` is off.
 
 ## Design entry points
@@ -60,8 +60,10 @@ One engine step is [`Engine.step`](engine/engine.py). It runs in this order:
    prompt prefix.
 3. Commit any known outputs of exact repeats.
 4. Ask the scheduler for the work: decode every request that is already decoding, plus one prefill chunk for the
-   oldest request still prefilling.
-5. Run the decodes concurrently, one CUDA stream each, and emit each token as soon as it is on the host.
+   oldest request still prefilling. A whole one-token prompt is instead computed beside the decodes by a graph
+   decoder (its prefill is the same arithmetic as a decode at position 0).
+5. Run the decodes (and one-token prompts) concurrently, one CUDA stream each, and emit each token as soon as it is
+   on the host.
 6. Run the prefill chunk. Register each chunk boundary in the prefix store, and emit a first token when a final
    chunk completes.
 7. Retire finished requests. Their KV is released, or kept in the bounded prefix store.
@@ -90,7 +92,7 @@ for bit against the eager forward on the T4: logits, argmax and KV.
 | Path | What it is |
 |---|---|
 | [harness/](harness/) | practice harness: model loading, replay driver (the brief's contract), judge metrics, `practice.json` writer, synthetic traces and the fixed evaluation suite |
-| `python -m scripts.run_suite` | real-engine suite: 13 Burst and 10 Pressure hard cases plus the public pair; exactness, judge-style ratios, both guards |
+| `python -m scripts.run_suite` | real-engine suite: 13 Burst and 10 Pressure hard cases, plus the public pair with `--inputs public-inputs.json`; exactness, judge-style ratios, both guards |
 | `python -m scripts.robustness` | edge, unseen and heaviest valid traces; fresh state across `make_engine` calls; memory |
 | `python -m scripts.smoke_test` | loads the target and runs one forward (`SMOKE TEST OK`) |
 | `scripts/*_study.py` | the measurements behind each design decision (numerics, graphs, streams, prefill, speculation) |
