@@ -173,6 +173,8 @@ def fresh_state(context, variants, cache) -> dict:
         a_runs = [r for r in runs if r["trace"] == "A"]
         b_runs = [r for r in runs if r["trace"] == "B"]
         keys = ("reused_tokens", "output_reused", "chunks_skipped")
+        # memory_flat starts at runs[1]: the first engine of the process also builds the per-process runtime (graphs,
+        # streams) and the first CUDA/cuBLAS allocations, which stay allocated by design
         checks = {"all_exact": all(r["exact"] for r in runs),
                   "b_reuses_nothing": all(r["reused_tokens"] == 0 and r["output_reused"] == 0 for r in b_runs),
                   "a_reuse_same": all(a_runs[0][k] == a_runs[1][k] for k in keys),
