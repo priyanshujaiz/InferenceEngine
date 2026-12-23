@@ -10,7 +10,6 @@ from engine.baseline import BaselineEngine
 from engine.engine import Engine
 from engine.scheduler import TwoClock
 from engine.oracle import oracle_for_requests
-from engine.runtime import get_runtime
 from harness.driver import replay
 from harness.tiny import tiny_context
 from tests.test_baseline import random_trace
@@ -95,11 +94,19 @@ def test_make_engine_isolation():
     for _ in range(5):  # leave it mid-replay with live KV and dirty decoder buffers
         first.step([dict(r) for r in requests] if not first.counters.steps else [], lambda *_: None)
     assert len(first.kv) > 0
-    rt = get_runtime(ctx.target, ctx.max_active)  # what make_engine does: reuse + reset
-    assert all(not b.any() for d in rt.decoders for b in [d.ids, d.pos, *d.attn_out])
+
+    def shared_buffers(rt):
+        chunk = rt._chunk_graphs  # prefill_graphs is on in both variants
+        assert chunk is not None
+        return [b for d in rt.decoders for b in [d.ids, d.pos, *d.attn_out]] + [
+            b for b in (chunk.ids, chunk.pos, chunk.h, chunk.cos, chunk.sin, chunk.q, chunk.k, chunk.v,
+                        chunk.attn_out, chunk.logits) if b is not None]
+
+    assert any(b.any() for b in shared_buffers(first.runtime))  # dirty from the abandoned replay
 
     second = submission.make_engine(ctx, "optimized")
     assert second.runtime is first.runtime  # compiled resources are shared
+    assert all(not b.any() for b in shared_buffers(second.runtime))  # zeroed by make_engine itself
     assert second.kv is not first.kv and len(second.kv) == 0 and second.queue == [] and second.active == []
     assert second.counters.steps == []
     trial = replay(second, requests)
