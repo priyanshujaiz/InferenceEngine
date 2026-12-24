@@ -95,6 +95,7 @@ for bit against the eager forward on the T4: logits, argmax and KV.
 | `python -m scripts.run_suite` | real-engine suite: 13 Burst and 10 Pressure hard cases, plus the public pair with `--inputs public-inputs.json`; exactness, judge-style ratios, both guards |
 | `python -m scripts.robustness` | edge, unseen and heaviest valid traces; fresh state across `make_engine` calls; memory |
 | `python -m scripts.smoke_test` | loads the target and runs one forward (`SMOKE TEST OK`) |
+| `python -m scripts.canary` | official Qwen canary ([public-oracle.json](public-oracle.json)): oracle, baseline, optimized and ablation against the organizers' 4 T4 tokens (`CANARY OK`) |
 | `scripts/*_study.py` | the measurements behind each design decision (numerics, graphs, streams, prefill, speculation) |
 | [tests/](tests/) | pytest; CPU-only with a tiny random Qwen2 ([harness/tiny.py](harness/tiny.py)) |
 
