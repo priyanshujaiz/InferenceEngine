@@ -1,6 +1,8 @@
 """Driver contract: release order, Pressure trigger, idle waits, contract checks, deadline."""
 
-from harness.driver import Trial, replay
+import pytest
+
+from harness.driver import replay
 
 
 class FakeClock:
@@ -107,7 +109,19 @@ def test_deadline():
     engine = EchoEngine(clock, step_ms=1000.0)
     trial = replay(engine, [req("a", 0, out=200)], clock=clock, sleep=clock.sleep, deadline_ms=5000)
     assert not trial.ok and "TimeoutError" in trial.error
-    assert isinstance(trial, Trial)
+    assert trial.steps == 6  # stopped at the first check after 5 s, not after all 200 tokens
+
+
+def test_trigger_never_fired_is_reported():
+    """No steady stream reaches its 4th token, so the delayed requests can never be released."""
+    trial, _ = run([req("s0", 0, out=3, steady=True), req("p0", 0, out=2)], pressure=True)
+    assert not trial.ok and "trigger never fired" in trial.error
+    assert trial.token_ids["p0"] == []
+
+
+def test_duplicate_request_ids_rejected():
+    with pytest.raises(ValueError, match="duplicate"):
+        run([req("a", 0), req("a", 10)])
 
 
 

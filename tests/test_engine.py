@@ -290,6 +290,34 @@ def test_variants_differ_in_one_mechanism():
     differing = {k for k in opt if opt[k] != abl[k]}
     assert differing == {"reuse"} and opt["reuse"] and not abl["reuse"]
     assert opt["output_reuse"] and not opt["prefill_overlap"] and opt["budget_ms"] is None and not opt["yield_first"]
+    # shared by both variants, as the README and engine/config.py describe
+    assert opt["one_token_decode"] and opt["prefill_graphs"] and opt["chunk_wait"] == "decoding"
+    assert opt["force_every"] is None
+
+
+@pytest.mark.parametrize("variant", ["optimized", "ablation"])
+@pytest.mark.parametrize("trace", ["reuse", "output_reuse", "one_token"])
+def test_submission_variants_exact_on_reuse_traces(variant, trace):
+    """The reuse and one-token traces through make_engine, i.e. with the submitted settings (prefill graphs and the
+    one-token fast path on); the tests above build Engine directly with its defaults."""
+    ctx = tiny_context()
+    engine = submission.make_engine(ctx, variant)
+    if trace == "output_reuse":
+        schedule = output_reuse_schedule()
+        requests = [r for step in schedule.values() for r in step]
+        got = {}
+        for step in run_steps(engine, schedule, 120):
+            for rid, tok in step:
+                got.setdefault(rid, []).append(tok)
+    else:
+        requests = reuse_trace() if trace == "reuse" else one_token_trace()
+        trial = replay(engine, requests)
+        assert trial.ok, trial.error
+        got = trial.token_ids
+    assert got == oracle_for_requests(ctx.target, "cpu", requests)
+    reused = sum(s.reused_tokens + s.output_reused for s in engine.counters.steps)
+    assert (reused > 0) == (variant == "optimized")
+    assert engine.active == [] and engine.paused == [] and len(engine.kv) == 0
 
 
 # ---- Phase 5: one-token prompts through the graph decoders ----------------------------------------------------
