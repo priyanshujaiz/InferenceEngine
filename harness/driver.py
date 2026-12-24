@@ -5,7 +5,8 @@
   their fixture offsets then become absolute times (trigger + offset).
 - Timestamp every commit inside the `emit` callback with a host monotonic clock (ms from replay start).
 - If no released work is outstanding, wait until the next release.
-- Stop after the step that completes every request's token budget; abort after the replay deadline.
+- Stop after the step that completes every request's token budget; a replay that is still running at the
+  deadline, or whose last step ends after it, fails with TimeoutError.
 - Contract checks on every emit: known and released request, Python int token, at most `output_tokens` commits,
   at most 8 commits per request per `step` call.
 """
@@ -147,6 +148,8 @@ def replay(
             engine.step(arrivals, emit)
             trial.step_ms.append((t0, now_ms()))
             trial.steps += 1
+        if now_ms() > deadline_ms:  # the last step finished every budget, but after the deadline
+            raise TimeoutError(f"replay exceeded {deadline_ms / 1000:.0f} s")
     except (ContractViolation, TimeoutError) as exc:
         trial.error = f"{type(exc).__name__}: {exc}"
     return trial

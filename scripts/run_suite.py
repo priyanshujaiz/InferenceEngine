@@ -6,13 +6,14 @@ per run: warmup, timed replay with a fresh engine, exactness against the oracle 
 disk), the judge's primary metric (Burst: p95 TTFT; Pressure: p95 steady worst gap), makespan and Pressure TTFT.
 Each non-baseline variant is scored like the judge: ratio B / 2T, points 20 × min(1, ratio), zero if inexact or a
 guard fails (makespan ≤ 125 % baseline; Pressure TTFT ≤ 125 % baseline). The summary reports mean points and the
-worst-case ratio per family, which is what parameters are chosen by, and flags traces where optimized's median is
-more than 10 % worse than the ablation's ("worse beyond noise"). Pressure runs record, per steady stream, the steps
+worst-case ratio per family, which is what parameters are chosen by (an inexact trace counts as 0, but a guard failure
+keeps its ratio: read it beside the guard-failure count), and flags traces where optimized's median is more than
+10 % worse than the ablation's ("worse beyond noise"). Pressure runs record, per steady stream, the steps
 behind its worst gap (host times and engine counters). The JSON is rewritten after every trace
 ("complete": false until the end), so a stopped run keeps the traces it finished. Rerun after every change.
 
-    python -m scripts.run_suite [--variants baseline ablation optimized] [--trials 3] [--only p_syn3 p_repeats]
-        [--inputs public-inputs.json]
+    python -m scripts.run_suite [--variants baseline ablation optimized] [--trials N (default 1)]
+        [--only p_syn3 p_repeats] [--inputs public-inputs.json]
 """
 
 from __future__ import annotations
@@ -86,7 +87,7 @@ def diagnose(trial, steady: list[str]) -> dict:
 
 
 def noise_check(row: dict, key: str) -> dict | None:
-    """'Worse beyond noise' (PHASES.md D4): optimized's median metric more than 10 % worse than the ablation's."""
+    """'Worse beyond noise': optimized's median metric more than 10 % worse than the ablation's."""
     v = row["variants"]
     if "optimized" not in v or "ablation" not in v or key not in v["optimized"] or key not in v["ablation"]:
         return None
@@ -149,7 +150,7 @@ def main() -> int:
         makers = {v: engine_factory(context, v) for v in args.variants}
         summaries: dict = {v: [] for v in args.variants}
         orders = []
-        for i in range(args.trials):  # variants interleaved within each trial (D4: same thermal state), and the
+        for i in range(args.trials):  # variants interleaved within each trial (same thermal state), and the
             k = i % len(args.variants)  # order rotated per trial, so no variant always runs on the hottest GPU
             orders.append(args.variants[k:] + args.variants[:k])
             for variant in orders[-1]:

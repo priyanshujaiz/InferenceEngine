@@ -1,8 +1,9 @@
 """Our own Qwen2 forward pass over `context.target`'s weights, with a pre-sized KV cache we own.
 
-Step 1 of the numerics work: a single-request forward that reproduces the Hugging Face forward the oracle runs.
-Per-token arithmetic reuses the model's own submodules (RMSNorm, projections, rotary embedding, MLP, LM head). This
-module owns the KV cache, the masks and the attention calls, which batching and CUDA graphs will need to control.
+A single-request forward that reproduces the Hugging Face forward the oracle runs. Per-token arithmetic reuses the
+model's own submodules (RMSNorm, projections, rotary embedding, MLP, LM head). This module owns the KV cache, the masks
+and the attention calls, which the CUDA graphs (engine/graphs.py) need to control. `KVPool`, `forward_ragged` and the
+`last_only` / `all_rows` options of `forward` are used only by the study scripts (batching and graph experiments).
 
 HF (transformers 5.15.1, attn_implementation="sdpa") calls attention in three ways, mirrored by `_attention`:
   1. Chunk with an empty cache: no mask, is_causal=True, enable_gqa=True.

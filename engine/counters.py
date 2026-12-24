@@ -12,7 +12,7 @@ class StepRecord:
     start_ms: float  # host time since the engine was created
     duration_ms: float
     decodes: int
-    prefill_chunks: int
+    prefill_chunks: int  # chunks computed in this step (chunks whose KV was copied are in chunks_skipped)
     admitted: int
     queued: int  # still waiting after admission
     active: int  # holding a slot after the step

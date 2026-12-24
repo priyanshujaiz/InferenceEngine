@@ -16,21 +16,14 @@ import argparse
 import json
 import statistics
 import time
+from pathlib import Path
 
 import torch
 
 from engine.kv_cache import CacheManager
 from engine.runner import PREFILL_CHUNK, SingleSequence
 from engine.runtime import get_runtime
-
-
-def sm_clock() -> str:
-    import subprocess
-    try:
-        return subprocess.run(["nvidia-smi", "--query-gpu=clocks.sm,clocks.max.sm,temperature.gpu,power.draw",
-                               "--format=csv,noheader"], capture_output=True, text=True, timeout=10).stdout.strip()
-    except Exception:  # noqa: BLE001
-        return "n/a"
+from scripts.graph_study import sm_clock
 
 
 def main() -> int:
@@ -110,6 +103,7 @@ def main() -> int:
             print(f"{p:<12}{mode:<6}{host:11.1f}  " + "  ".join(f"{c:6.1f}" for c in per))
     res["summary"] = summary
     print(f"SM clock after: {res['clock_after']}; final logits bit-identical across paths: {identical}")
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     with open(args.out, "w") as f:
         json.dump(res, f)
     print(f"wrote {args.out}")

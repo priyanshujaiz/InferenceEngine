@@ -44,9 +44,6 @@ class CacheManager:
     def __contains__(self, request_id: str) -> bool:
         return request_id in self._caches
 
-    def allocated_bytes(self) -> int:
-        return sum(t.numel() * t.element_size() for c in self._caches.values() for t in c.k + c.v)
-
 
 def cache_bytes(cache: KVCache) -> int:
     return sum(t.numel() * t.element_size() for t in cache.k + cache.v)

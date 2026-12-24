@@ -6,12 +6,14 @@ is slow enough to belong in warmup, so the first `make_engine` for a model build
 - one QwenForward (holds no state of its own);
 - `max_active` single-request graph decoders (`GraphedDecode`, batch 1), so every concurrently decoding request
   gets its own graph instance and static buffers;
-- one CUDA stream per decoder, and one prefill stream for chunks that run beside the decodes;
-- on first request (`chunk_graphs()`), piecewise graphs for prefill chunks of every length 1..128 (GraphedChunk).
+- one CUDA stream per decoder, and one prefill stream (used only by the `prefill_overlap` experiment, off);
+- when the first engine with `prefill_graphs` is built (`chunk_graphs()`, during warmup), piecewise graphs for
+  prefill chunks of every length 1..128 (GraphedChunk).
 
-The decoders' static buffers carry activations of the last decode they ran. They are always overwritten before
-being read, and `reset()` (called by every `make_engine`) also zero-fills them, so no mutable execution state is
-carried from one engine instance to the next. KV caches are not part of the runtime; each engine owns its own.
+The decoders' and chunk graphs' static buffers carry activations of the last forward they ran. They are always
+overwritten before being read, and `reset()` (called by every `make_engine`) also zero-fills them, so no mutable
+execution state is carried from one engine instance to the next. KV caches are not part of the runtime; each engine
+owns its own.
 """
 
 from __future__ import annotations
@@ -44,8 +46,8 @@ class Runtime:
         return self._chunk_graphs
 
     def reset(self) -> None:
-        """Zero every mutable buffer the decoders hold (inputs and attention outputs; graph outputs are recomputed
-        from these on every replay)."""
+        """Zero every mutable buffer the decoders and the chunk graphs hold (inputs, activations and attention
+        outputs; graph outputs are recomputed from these on every replay)."""
         if self.cuda:
             torch.cuda.synchronize(self.fwd.device)
         with torch.inference_mode():

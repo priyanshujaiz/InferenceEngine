@@ -10,7 +10,6 @@ from engine.baseline import BaselineEngine
 from engine.engine import Engine
 from engine.scheduler import TwoClock
 from engine.oracle import oracle_for_requests
-from engine.runtime import get_runtime
 from harness.driver import replay
 from harness.tiny import tiny_context
 from tests.test_baseline import random_trace
@@ -95,11 +94,19 @@ def test_make_engine_isolation():
     for _ in range(5):  # leave it mid-replay with live KV and dirty decoder buffers
         first.step([dict(r) for r in requests] if not first.counters.steps else [], lambda *_: None)
     assert len(first.kv) > 0
-    rt = get_runtime(ctx.target, ctx.max_active)  # what make_engine does: reuse + reset
-    assert all(not b.any() for d in rt.decoders for b in [d.ids, d.pos, *d.attn_out])
+
+    def shared_buffers(rt):
+        chunk = rt._chunk_graphs  # prefill_graphs is on in both variants
+        assert chunk is not None
+        return [b for d in rt.decoders for b in [d.ids, d.pos, *d.attn_out]] + [
+            b for b in (chunk.ids, chunk.pos, chunk.h, chunk.cos, chunk.sin, chunk.q, chunk.k, chunk.v,
+                        chunk.attn_out, chunk.logits) if b is not None]
+
+    assert any(b.any() for b in shared_buffers(first.runtime))  # dirty from the abandoned replay
 
     second = submission.make_engine(ctx, "optimized")
     assert second.runtime is first.runtime  # compiled resources are shared
+    assert all(not b.any() for b in shared_buffers(second.runtime))  # zeroed by make_engine itself
     assert second.kv is not first.kv and len(second.kv) == 0 and second.queue == [] and second.active == []
     assert second.counters.steps == []
     trial = replay(second, requests)
@@ -169,6 +176,29 @@ def test_repeat_after_completion_uses_retained_kv():
     assert emitted == [log[1][0][1]]  # first token straight from the stored boundary, same as a's
     assert engine.counters.steps[-1].reused_tokens == 256 and engine.counters.steps[-1].prefill_chunks == 0
     assert engine.counters.steps[-1].chunks_skipped == 2 and engine.counters.steps[-1].output_reused == 0
+
+
+@pytest.mark.parametrize("trace", ["identical_pair", "reuse_trace"])
+def test_chunk_counter_counts_only_computed_chunks(trace):
+    """Per-step `prefill_chunks` counts chunks that ran: with reuse on, run + skipped equals the ablation's chunks.
+    In the identical pair the second prompt is planned for a chunk but wholly copied at its turn (no forward)."""
+    ctx = tiny_context()
+    if trace == "identical_pair":
+        p = [random.Random(11).randrange(151_000) for _ in range(256)]
+        requests = [{"request_id": r, "arrival_ms": 0, "prompt_ids": list(p), "output_tokens": 3} for r in "ab"]
+    else:
+        requests = reuse_trace()
+    totals = {}
+    for variant in ("optimized", "ablation"):
+        engine = submission.make_engine(ctx, variant)
+        trial = replay(engine, requests)
+        assert trial.ok, trial.error
+        assert trial.token_ids == oracle_for_requests(ctx.target, "cpu", requests)
+        steps = engine.counters.steps
+        totals[variant] = (sum(s.prefill_chunks for s in steps), sum(s.chunks_skipped for s in steps))
+    (run, skipped), (abl_run, abl_skipped) = totals["optimized"], totals["ablation"]
+    assert abl_skipped == 0 and skipped > 0
+    assert run + skipped == abl_run
 
 
 def test_prefix_store_is_bounded_and_fresh_per_engine():
@@ -260,6 +290,34 @@ def test_variants_differ_in_one_mechanism():
     differing = {k for k in opt if opt[k] != abl[k]}
     assert differing == {"reuse"} and opt["reuse"] and not abl["reuse"]
     assert opt["output_reuse"] and not opt["prefill_overlap"] and opt["budget_ms"] is None and not opt["yield_first"]
+    # shared by both variants, as the README and engine/config.py describe
+    assert opt["one_token_decode"] and opt["prefill_graphs"] and opt["chunk_wait"] == "decoding"
+    assert opt["force_every"] is None
+
+
+@pytest.mark.parametrize("variant", ["optimized", "ablation"])
+@pytest.mark.parametrize("trace", ["reuse", "output_reuse", "one_token"])
+def test_submission_variants_exact_on_reuse_traces(variant, trace):
+    """The reuse and one-token traces through make_engine, i.e. with the submitted settings (prefill graphs and the
+    one-token fast path on); the tests above build Engine directly with its defaults."""
+    ctx = tiny_context()
+    engine = submission.make_engine(ctx, variant)
+    if trace == "output_reuse":
+        schedule = output_reuse_schedule()
+        requests = [r for step in schedule.values() for r in step]
+        got = {}
+        for step in run_steps(engine, schedule, 120):
+            for rid, tok in step:
+                got.setdefault(rid, []).append(tok)
+    else:
+        requests = reuse_trace() if trace == "reuse" else one_token_trace()
+        trial = replay(engine, requests)
+        assert trial.ok, trial.error
+        got = trial.token_ids
+    assert got == oracle_for_requests(ctx.target, "cpu", requests)
+    reused = sum(s.reused_tokens + s.output_reused for s in engine.counters.steps)
+    assert (reused > 0) == (variant == "optimized")
+    assert engine.active == [] and engine.paused == [] and len(engine.kv) == 0
 
 
 # ---- Phase 5: one-token prompts through the graph decoders ----------------------------------------------------

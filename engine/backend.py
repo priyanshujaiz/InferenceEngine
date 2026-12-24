@@ -1,17 +1,18 @@
 """Exact execution backend: runs the forwards a step plan asks for, with the oracle's shapes only.
 
-Every forward contains one request (Phase 2 decision, `docs/numerics.md`): 128-token prefill chunks through
-QwenForward (or, with `prefill_graphs`, piecewise graphs of the chunk's exact length: the same kernels and shapes),
-and one-token decodes through a single-request CUDA graph. The decodes of a step run concurrently, one
-graph instance and one CUDA stream per request; their kernels are unchanged, so the results are bit-identical
-(measured on the T4). Tokens are read back in launch order, each as soon as its own stream has finished.
+Every forward contains one request: on the T4 every batched or fused shape measured changed the logits' bits
+(scripts/numerics_study.py). Prefill chunks of up to 128 tokens run through QwenForward (or, with `prefill_graphs`,
+piecewise graphs of the chunk's exact length: the same kernels and shapes), and one-token decodes through a
+single-request CUDA graph. The decodes of a step run concurrently, one graph instance and one CUDA stream per request;
+their kernels are unchanged, so the results are bit-identical (measured on the T4). Tokens are read back in launch
+order, each as soon as its own stream has finished.
 
-Launching and reading are separate (`launch_decodes`, `read_decodes`, `launch_chunk`), so a step can launch the decodes,
-then a prefill chunk on its own stream, and only then wait for tokens: the chunk runs beside the decodes instead of
-after them. Each forward still runs its own unchanged kernels; only the order on the GPU changes.
+Launching and reading are separate (`launch_decodes`, `read_decodes`, `launch_chunk`). The engine's `prefill_overlap`
+experiment (off in both variants) uses this to launch the decodes, then a prefill chunk on its own stream, and only
+then wait for tokens; each forward still runs its own unchanged kernels. With it off, a step reads the decodes' tokens
+first and then runs its prefill chunk.
 
-This module only executes. Which requests decode or prefill, and in what order, is the scheduler's decision; a
-batched backend could later implement the same two methods.
+This module only executes. Which requests decode or prefill, and in what order, is the scheduler's decision.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ class Sequence(Protocol):
     """What the backend needs from a request."""
 
     prompt: torch.Tensor  # prompt token IDs on the device
+    prompt_ids: list[int]  # the same prompt token IDs on the host (read for a whole one-token prompt)
     prefilled: int  # prompt tokens already in the cache
     tokens: list[int]  # committed output tokens
     cache: KVCache

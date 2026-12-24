@@ -90,7 +90,7 @@ def main() -> int:
 
         def chunk_out(off):
             cs = cseqs[off]
-            return [cs.cache.k[i][:, :, off:off + 128].clone() for i in range(len(cs.cache.k))]
+            return [t[:, :, off:off + 128].clone() for t in cs.cache.k + cs.cache.v]  # the chunk's keys and values
 
         def run(mode, n, off):
             """Returns (token ready times ms, step total ms, decode logits, chunk logits, chunk KV)."""
