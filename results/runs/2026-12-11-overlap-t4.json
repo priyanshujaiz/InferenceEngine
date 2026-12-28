@@ -1,0 +1,405 @@
+{
+ "environment": {
+  "gpu": "Tesla T4",
+  "torch": "2.12.0+cu126",
+  "transformers": "5.15.1",
+  "target_revision": "8faed761d45a263340a0528343f099c05c9a4323"
+ },
+ "decode_kv_length": 512,
+ "ns": [
+  0,
+  1,
+  2,
+  4,
+  7
+ ],
+ "offsets": [
+  0,
+  256,
+  640
+ ],
+ "cpu_probe_ms_before": 11.829071000022395,
+ "clock_before": "1560 MHz, 1590 MHz, 45, 34.12 W",
+ "clock_after": "1260 MHz, 1590 MHz, 70, 70.00 W",
+ "cpu_probe_ms_after": 12.124489000029826,
+ "timing_ms": {
+  "N=0 off=0": {
+   "decodes": {
+    "total": null,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "chunk": {
+    "total": 39.61417700008951,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "serial": {
+    "total": 39.33370599997943,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "overlapped": {
+    "total": 37.62277600003472,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "overlap_over_serial": 0.9565021917857014,
+   "decode_slowdown": null
+  },
+  "N=0 off=256": {
+   "decodes": {
+    "total": null,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "chunk": {
+    "total": 34.68991200008986,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "serial": {
+    "total": 33.382848999963244,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "overlapped": {
+    "total": 34.50301500004116,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "overlap_over_serial": 1.0335551348561995,
+   "decode_slowdown": null
+  },
+  "N=0 off=640": {
+   "decodes": {
+    "total": null,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "chunk": {
+    "total": 34.094315000061215,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "serial": {
+    "total": 36.31652899997562,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "overlapped": {
+    "total": 34.48046899995916,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "overlap_over_serial": 0.9494428556204341,
+   "decode_slowdown": null
+  },
+  "N=1 off=0": {
+   "decodes": {
+    "total": 21.037811000041984,
+    "ready_max": 20.979454999974223,
+    "ready_mean": 20.979454999974223
+   },
+   "chunk": {
+    "total": 39.16383199998563,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "serial": {
+    "total": 59.146706999968046,
+    "ready_max": 20.473023000022295,
+    "ready_mean": 20.473023000022295
+   },
+   "overlapped": {
+    "total": 50.756312000089565,
+    "ready_max": 47.75261099996442,
+    "ready_mean": 47.75261099996442
+   },
+   "overlap_over_serial": 0.8581426519673696,
+   "decode_slowdown": 2.2761607010297973
+  },
+  "N=1 off=256": {
+   "decodes": {
+    "total": 21.170919000041977,
+    "ready_max": 21.110050999936902,
+    "ready_mean": 21.110050999936902
+   },
+   "chunk": {
+    "total": 34.88125000001219,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "serial": {
+    "total": 57.034978999922714,
+    "ready_max": 20.713732999979584,
+    "ready_mean": 20.713732999979584
+   },
+   "overlapped": {
+    "total": 48.66979700000229,
+    "ready_max": 43.364141000097334,
+    "ready_mean": 43.364141000097334
+   },
+   "overlap_over_serial": 0.8533324260550397,
+   "decode_slowdown": 2.0541940424600087
+  },
+  "N=1 off=640": {
+   "decodes": {
+    "total": 21.368026000004647,
+    "ready_max": 21.321030999956747,
+    "ready_mean": 21.321030999956747
+   },
+   "chunk": {
+    "total": 36.34004900004584,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "serial": {
+    "total": 56.10645299998396,
+    "ready_max": 20.688840000048003,
+    "ready_mean": 20.688840000048003
+   },
+   "overlapped": {
+    "total": 50.10176799999044,
+    "ready_max": 43.628871000009894,
+    "ready_mean": 43.628871000009894
+   },
+   "overlap_over_serial": 0.8929769272708216,
+   "decode_slowdown": 2.0462833621928698
+  },
+  "N=2 off=0": {
+   "decodes": {
+    "total": 39.60932600000433,
+    "ready_max": 39.562932000080764,
+    "ready_mean": 33.16260099995816
+   },
+   "chunk": {
+    "total": 37.82947100000911,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "serial": {
+    "total": 77.64027799998985,
+    "ready_max": 38.919919000022674,
+    "ready_mean": 32.305598000050395
+   },
+   "overlapped": {
+    "total": 66.93486500000745,
+    "ready_max": 57.26589900007184,
+    "ready_mean": 57.242400500058466
+   },
+   "overlap_over_serial": 0.8621152155072938,
+   "decode_slowdown": 1.4474634741417785
+  },
+  "N=2 off=256": {
+   "decodes": {
+    "total": 40.48867899996367,
+    "ready_max": 40.4427209999767,
+    "ready_mean": 33.265011500077435
+   },
+   "chunk": {
+    "total": 33.9026899999908,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "serial": {
+    "total": 73.02487200001906,
+    "ready_max": 39.21221299992794,
+    "ready_mean": 32.3802159999218
+   },
+   "overlapped": {
+    "total": 64.86778600003618,
+    "ready_max": 53.2408359999863,
+    "ready_mean": 53.216255999984696
+   },
+   "overlap_over_serial": 0.8882971544273196,
+   "decode_slowdown": 1.3164503941269672
+  },
+  "N=2 off=640": {
+   "decodes": {
+    "total": 40.02834800007804,
+    "ready_max": 39.98158200010948,
+    "ready_mean": 33.440615000017715
+   },
+   "chunk": {
+    "total": 34.46343699999943,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "serial": {
+    "total": 73.94052600000123,
+    "ready_max": 39.118830999996135,
+    "ready_mean": 32.56814500002747
+   },
+   "overlapped": {
+    "total": 66.92435100001148,
+    "ready_max": 54.978495000000294,
+    "ready_mean": 54.95491499999616
+   },
+   "overlap_over_serial": 0.9051105614262248,
+   "decode_slowdown": 1.3750955377365943
+  },
+  "N=4 off=0": {
+   "decodes": {
+    "total": 73.16006999997171,
+    "ready_max": 73.11178099996596,
+    "ready_mean": 59.12840700000288
+   },
+   "chunk": {
+    "total": 38.63531299998613,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "serial": {
+    "total": 114.1828219999752,
+    "ready_max": 72.30901200000517,
+    "ready_mean": 57.98808399998734
+   },
+   "overlapped": {
+    "total": 101.83392199996888,
+    "ready_max": 83.96451400005844,
+    "ready_mean": 83.87180525005533
+   },
+   "overlap_over_serial": 0.8918497565245934,
+   "decode_slowdown": 1.1484402766784951
+  },
+  "N=4 off=256": {
+   "decodes": {
+    "total": 72.74448999999095,
+    "ready_max": 72.6990719999776,
+    "ready_mean": 58.79992550001134
+   },
+   "chunk": {
+    "total": 34.833564999985356,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "serial": {
+    "total": 107.80656400004318,
+    "ready_max": 72.78503499992439,
+    "ready_mean": 58.39412524997556
+   },
+   "overlapped": {
+    "total": 99.38862599994991,
+    "ready_max": 82.16737199995805,
+    "ready_mean": 77.9457515000388
+   },
+   "overlap_over_serial": 0.9219162758949455,
+   "decode_slowdown": 1.1302396267174273
+  },
+  "N=4 off=640": {
+   "decodes": {
+    "total": 73.48970700002155,
+    "ready_max": 73.44650200002434,
+    "ready_mean": 59.23567375000971
+   },
+   "chunk": {
+    "total": 36.15884399994229,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "serial": {
+    "total": 108.06389300000774,
+    "ready_max": 72.56026300001395,
+    "ready_mean": 58.15995649999195
+   },
+   "overlapped": {
+    "total": 101.94018799995774,
+    "ready_max": 83.14446100007444,
+    "ready_mean": 78.66274175000854
+   },
+   "overlap_over_serial": 0.9433325523442918,
+   "decode_slowdown": 1.1320411283854865
+  },
+  "N=7 off=0": {
+   "decodes": {
+    "total": 123.91030499998124,
+    "ready_max": 123.85748899998816,
+    "ready_mean": 97.67400271425686
+   },
+   "chunk": {
+    "total": 38.42097599999761,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "serial": {
+    "total": 163.19623200001843,
+    "ready_max": 122.73776900008215,
+    "ready_mean": 97.17345442858719
+   },
+   "overlapped": {
+    "total": 153.39757300000656,
+    "ready_max": 133.52368999994724,
+    "ready_mean": 133.3332294285583
+   },
+   "overlap_over_serial": 0.9399578110356692,
+   "decode_slowdown": 1.0780429272222691
+  },
+  "N=7 off=256": {
+   "decodes": {
+    "total": 123.20329800002128,
+    "ready_max": 123.15308400002323,
+    "ready_mean": 96.93918885714733
+   },
+   "chunk": {
+    "total": 34.194751999962136,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "serial": {
+    "total": 160.38172900005065,
+    "ready_max": 123.80841900005635,
+    "ready_mean": 97.20981814288214
+   },
+   "overlapped": {
+    "total": 149.95439500000884,
+    "ready_max": 133.7677530000292,
+    "ready_mean": 120.04391071426264
+   },
+   "overlap_over_serial": 0.9349842774170459,
+   "decode_slowdown": 1.086190850080571
+  },
+  "N=7 off=640": {
+   "decodes": {
+    "total": 123.71823700004825,
+    "ready_max": 123.65520299999844,
+    "ready_mean": 97.1136181428197
+   },
+   "chunk": {
+    "total": 39.48394500002905,
+    "ready_max": null,
+    "ready_mean": null
+   },
+   "serial": {
+    "total": 158.22190399990177,
+    "ready_max": 122.95038399997793,
+    "ready_mean": 96.6609682857487
+   },
+   "overlapped": {
+    "total": 152.8174160000617,
+    "ready_max": 134.78367300001537,
+    "ready_mean": 121.8526015714068
+   },
+   "overlap_over_serial": 0.9658423526502158,
+   "decode_slowdown": 1.0899959704891438
+  }
+ },
+ "rounds_differing": {
+  "N=0 off=0": 0,
+  "N=0 off=256": 0,
+  "N=0 off=640": 0,
+  "N=1 off=0": 0,
+  "N=1 off=256": 0,
+  "N=1 off=640": 0,
+  "N=2 off=0": 0,
+  "N=2 off=256": 0,
+  "N=2 off=640": 0,
+  "N=4 off=0": 0,
+  "N=4 off=256": 0,
+  "N=4 off=640": 0,
+  "N=7 off=0": 0,
+  "N=7 off=256": 0,
+  "N=7 off=640": 0
+ },
+ "forwards_compared": 969
+}
