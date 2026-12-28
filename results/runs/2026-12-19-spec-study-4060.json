@@ -1,0 +1,443 @@
+{
+ "environment": {
+  "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+  "torch": "2.12.0+cu126",
+  "transformers": "5.15.1",
+  "target_revision": "8faed761d45a263340a0528343f099c05c9a4323"
+ },
+ "clock_before": "1890 MHz, 3105 MHz, 44, 7.90 W",
+ "prompts": 44,
+ "hit_rate": {
+  "public_burst": {
+   "1": {
+    "tokens_per_step": 1.8155619596541788,
+    "first_draft_hit": 0.8414985590778098
+   },
+   "2": {
+    "tokens_per_step": 2.5,
+    "first_draft_hit": 0.7777777777777778
+   },
+   "4": {
+    "tokens_per_step": 3.5195530726256985,
+    "first_draft_hit": 0.6927374301675978
+   },
+   "8": {
+    "tokens_per_step": 4.921875,
+    "first_draft_hit": 0.5703125
+   }
+  },
+  "public_pressure": {
+   "1": {
+    "tokens_per_step": 1.766355140186916,
+    "first_draft_hit": 0.7897196261682243
+   },
+   "2": {
+    "tokens_per_step": 2.3773584905660377,
+    "first_draft_hit": 0.7138364779874213
+   },
+   "4": {
+    "tokens_per_step": 3.244635193133047,
+    "first_draft_hit": 0.6137339055793991
+   },
+   "8": {
+    "tokens_per_step": 4.344827586206897,
+    "first_draft_hit": 0.4827586206896552
+   }
+  },
+  "code": {
+   "1": {
+    "tokens_per_step": 1.1886792452830188,
+    "first_draft_hit": 0.18867924528301888
+   },
+   "2": {
+    "tokens_per_step": 1.2352941176470589,
+    "first_draft_hit": 0.17647058823529413
+   },
+   "4": {
+    "tokens_per_step": 1.2352941176470589,
+    "first_draft_hit": 0.1568627450980392
+   },
+   "8": {
+    "tokens_per_step": 1.26,
+    "first_draft_hit": 0.16
+   }
+  },
+  "json": {
+   "1": {
+    "tokens_per_step": 1.575,
+    "first_draft_hit": 0.6
+   },
+   "2": {
+    "tokens_per_step": 1.96875,
+    "first_draft_hit": 0.5625
+   },
+   "4": {
+    "tokens_per_step": 2.52,
+    "first_draft_hit": 0.52
+   },
+   "8": {
+    "tokens_per_step": 2.739130434782609,
+    "first_draft_hit": 0.4782608695652174
+   }
+  },
+  "list": {
+   "1": {
+    "tokens_per_step": 1.4,
+    "first_draft_hit": 0.4
+   },
+   "2": {
+    "tokens_per_step": 1.4,
+    "first_draft_hit": 0.4
+   },
+   "4": {
+    "tokens_per_step": 1.4,
+    "first_draft_hit": 0.4
+   },
+   "8": {
+    "tokens_per_step": 1.4,
+    "first_draft_hit": 0.4
+   }
+  },
+  "prose": {
+   "1": {
+    "tokens_per_step": 1.0327868852459017,
+    "first_draft_hit": 0.03278688524590164
+   },
+   "2": {
+    "tokens_per_step": 1.0327868852459017,
+    "first_draft_hit": 0.03278688524590164
+   },
+   "4": {
+    "tokens_per_step": 1.0327868852459017,
+    "first_draft_hit": 0.03278688524590164
+   },
+   "8": {
+    "tokens_per_step": 1.0327868852459017,
+    "first_draft_hit": 0.03278688524590164
+   }
+  },
+  "qa": {
+   "1": {
+    "tokens_per_step": 1.3695652173913044,
+    "first_draft_hit": 0.391304347826087
+   },
+   "2": {
+    "tokens_per_step": 1.7027027027027026,
+    "first_draft_hit": 0.40540540540540543
+   },
+   "4": {
+    "tokens_per_step": 1.8,
+    "first_draft_hit": 0.4
+   },
+   "8": {
+    "tokens_per_step": 1.96875,
+    "first_draft_hit": 0.375
+   }
+  },
+  "math": {
+   "1": {
+    "tokens_per_step": 1.1454545454545455,
+    "first_draft_hit": 0.14545454545454545
+   },
+   "2": {
+    "tokens_per_step": 1.1886792452830188,
+    "first_draft_hit": 0.1509433962264151
+   },
+   "4": {
+    "tokens_per_step": 1.2115384615384615,
+    "first_draft_hit": 0.1346153846153846
+   },
+   "8": {
+    "tokens_per_step": 1.2115384615384615,
+    "first_draft_hit": 0.1346153846153846
+   }
+  },
+  "dialogue": {
+   "1": {
+    "tokens_per_step": 1.0677966101694916,
+    "first_draft_hit": 0.06779661016949153
+   },
+   "2": {
+    "tokens_per_step": 1.1454545454545455,
+    "first_draft_hit": 0.07272727272727272
+   },
+   "4": {
+    "tokens_per_step": 1.1454545454545455,
+    "first_draft_hit": 0.07272727272727272
+   },
+   "8": {
+    "tokens_per_step": 1.1454545454545455,
+    "first_draft_hit": 0.07272727272727272
+   }
+  },
+  "repetitive": {
+   "1": {
+    "tokens_per_step": 1.7027027027027026,
+    "first_draft_hit": 0.7297297297297297
+   },
+   "2": {
+    "tokens_per_step": 2.25,
+    "first_draft_hit": 0.6428571428571429
+   },
+   "4": {
+    "tokens_per_step": 2.739130434782609,
+    "first_draft_hit": 0.5652173913043478
+   },
+   "8": {
+    "tokens_per_step": 3.3157894736842106,
+    "first_draft_hit": 0.47368421052631576
+   }
+  },
+  "chinese": {
+   "1": {
+    "tokens_per_step": 1.6153846153846154,
+    "first_draft_hit": 0.6153846153846154
+   },
+   "2": {
+    "tokens_per_step": 1.96875,
+    "first_draft_hit": 0.53125
+   },
+   "4": {
+    "tokens_per_step": 2.423076923076923,
+    "first_draft_hit": 0.4230769230769231
+   },
+   "8": {
+    "tokens_per_step": 2.8636363636363638,
+    "first_draft_hit": 0.3181818181818182
+   }
+  },
+  "table": {
+   "1": {
+    "tokens_per_step": 1.1666666666666667,
+    "first_draft_hit": 0.18518518518518517
+   },
+   "2": {
+    "tokens_per_step": 1.1666666666666667,
+    "first_draft_hit": 0.18518518518518517
+   },
+   "4": {
+    "tokens_per_step": 1.1666666666666667,
+    "first_draft_hit": 0.18518518518518517
+   },
+   "8": {
+    "tokens_per_step": 1.1666666666666667,
+    "first_draft_hit": 0.18518518518518517
+   }
+  },
+  "random_ids": {
+   "1": {
+    "tokens_per_step": 1.7166212534059946,
+    "first_draft_hit": 0.7220708446866485
+   },
+   "2": {
+    "tokens_per_step": 1.8,
+    "first_draft_hit": 0.7085714285714285
+   },
+   "4": {
+    "tokens_per_step": 1.8584070796460177,
+    "first_draft_hit": 0.7138643067846607
+   },
+   "8": {
+    "tokens_per_step": 1.8975903614457832,
+    "first_draft_hit": 0.7108433734939759
+   }
+  },
+  "repeat_token": {
+   "1": {
+    "tokens_per_step": 1.9090909090909092,
+    "first_draft_hit": 0.9393939393939394
+   },
+   "2": {
+    "tokens_per_step": 1.9090909090909092,
+    "first_draft_hit": 0.9393939393939394
+   },
+   "4": {
+    "tokens_per_step": 1.9090909090909092,
+    "first_draft_hit": 0.9393939393939394
+   },
+   "8": {
+    "tokens_per_step": 1.9090909090909092,
+    "first_draft_hit": 0.9393939393939394
+   }
+  },
+  "ALL": {
+   "1": {
+    "tokens_per_step": 1.6334708308780201,
+    "first_draft_hit": 0.6493812610489098
+   },
+   "2": {
+    "tokens_per_step": 1.9330543933054394,
+    "first_draft_hit": 0.5941422594142259
+   },
+   "4": {
+    "tokens_per_step": 2.2282958199356915,
+    "first_draft_hit": 0.5393890675241158
+   },
+   "8": {
+    "tokens_per_step": 2.490566037735849,
+    "first_draft_hit": 0.48787061994609165
+   }
+  }
+ },
+ "drift": {
+  "clean": {
+   "2": {
+    "rows": 2728,
+    "identical_rows": 0,
+    "flips": 1,
+    "max_abs_logit_diff": 0.19140625,
+    "median_abs_logit_diff": 0.01953125,
+    "kv_max_abs_diff": 0.0634765625,
+    "rows_with_margin_le_max_drift": 81,
+    "unsafe_fraction": 0.02969208211143695
+   },
+   "3": {
+    "rows": 2772,
+    "identical_rows": 0,
+    "flips": 2,
+    "max_abs_logit_diff": 0.19140625,
+    "median_abs_logit_diff": 0.01953125,
+    "kv_max_abs_diff": 0.0634765625,
+    "rows_with_margin_le_max_drift": 82,
+    "unsafe_fraction": 0.02958152958152958
+   },
+   "5": {
+    "rows": 2640,
+    "identical_rows": 0,
+    "flips": 1,
+    "max_abs_logit_diff": 0.19140625,
+    "median_abs_logit_diff": 0.01953125,
+    "kv_max_abs_diff": 0.0654296875,
+    "rows_with_margin_le_max_drift": 80,
+    "unsafe_fraction": 0.030303030303030304
+   }
+  },
+  "chain": {
+   "2": {
+    "rows": 2728,
+    "identical_rows": 0,
+    "flips": 1,
+    "max_abs_logit_diff": 0.19140625,
+    "median_abs_logit_diff": 0.0234375,
+    "kv_max_abs_diff": 0.064453125,
+    "rows_with_margin_le_max_drift": 81,
+    "unsafe_fraction": 0.02969208211143695
+   },
+   "3": {
+    "rows": 2772,
+    "identical_rows": 0,
+    "flips": 1,
+    "max_abs_logit_diff": 0.19140625,
+    "median_abs_logit_diff": 0.0234375,
+    "kv_max_abs_diff": 0.064453125,
+    "rows_with_margin_le_max_drift": 82,
+    "unsafe_fraction": 0.02958152958152958
+   },
+   "5": {
+    "rows": 2640,
+    "identical_rows": 0,
+    "flips": 2,
+    "max_abs_logit_diff": 0.19140625,
+    "median_abs_logit_diff": 0.0234375,
+    "kv_max_abs_diff": 0.0654296875,
+    "rows_with_margin_le_max_drift": 80,
+    "unsafe_fraction": 0.030303030303030304
+   }
+  }
+ },
+ "margins": {
+  "positions": 2772,
+  "exact_ties": 3,
+  "le_0.05": 27,
+  "le_0.1": 54,
+  "le_0.25": 107,
+  "le_0.5": 254,
+  "median": 6.03125
+ },
+ "flip_cases": [
+  [
+   "chain",
+   5,
+   "public_pressure",
+   10,
+   14,
+   0.0,
+   0.0263671875
+  ],
+  [
+   "clean",
+   2,
+   "public_pressure",
+   13,
+   26,
+   0.015625,
+   0.015625
+  ],
+  [
+   "chain",
+   2,
+   "public_pressure",
+   13,
+   26,
+   0.015625,
+   0.01953125
+  ],
+  [
+   "clean",
+   3,
+   "public_pressure",
+   13,
+   26,
+   0.015625,
+   0.01953125
+  ],
+  [
+   "chain",
+   3,
+   "public_pressure",
+   13,
+   26,
+   0.015625,
+   0.01953125
+  ],
+  [
+   "clean",
+   5,
+   "public_pressure",
+   13,
+   26,
+   0.015625,
+   0.015625
+  ],
+  [
+   "chain",
+   5,
+   "public_pressure",
+   13,
+   26,
+   0.015625,
+   0.0234375
+  ],
+  [
+   "clean",
+   3,
+   "code",
+   22,
+   39,
+   0.015625,
+   0.03125
+  ]
+ ],
+ "cost_ms": {
+  "decode graph M=1": 14.268319606781006,
+  "verify eager T=2": 25.867263793945312,
+  "verify eager T=3": 25.87937641143799,
+  "verify eager T=5": 26.08880043029785,
+  "verify eager T=9": 26.413280487060547,
+  "verify graphs T=2": 17.794048309326172,
+  "verify graphs T=3": 17.812479972839355,
+  "verify graphs T=5": 17.93945598602295,
+  "verify graphs T=9": 17.941904067993164
+ },
+ "clock_after": "2640 MHz, 3105 MHz, 62, 52.38 W"
+}

@@ -1,0 +1,211 @@
+{
+ "environment": {
+  "gpu": "Tesla T4",
+  "torch": "2.12.0+cu126",
+  "transformers": "5.15.1",
+  "target_revision": "8faed761d45a263340a0528343f099c05c9a4323"
+ },
+ "exactness_4_streams": {
+  "forwards": 1344,
+  "identical": 1344,
+  "argmax": 1344,
+  "max_abs_diff": 0.0,
+  "ties_hit": 0,
+  "mismatches": [],
+  "mismatch_count": 0,
+  "notes": []
+ },
+ "cpu_probe_ms_before": 11.332129999914287,
+ "clock_before": "1530 MHz, 1590 MHz, 74, 38.22 W",
+ "clock_after": "855 MHz, 1590 MHz, 80, 64.75 W",
+ "cpu_probe_ms_after": 22.131642000090324,
+ "timing_ms": {
+  "piecewise N=1 sequential": {
+   "median": 29.40337300003648,
+   "min": 27.43769300002441,
+   "max": 31.818405999956667,
+   "issue_median": 10.999324000067645,
+   "gpu_event_median": 29.386079788208008
+  },
+  "piecewise N=1 concurrent": {
+   "median": 25.01107899990984,
+   "min": 24.2436240000643,
+   "max": 32.12802899997769,
+   "issue_median": 10.924960000011197,
+   "gpu_event_median": 24.993824005126953
+  },
+  "full N=1 sequential": {
+   "median": 23.486542000000554,
+   "min": 22.721932000081324,
+   "max": 24.953841999945325,
+   "issue_median": 1.0071709999692757,
+   "gpu_event_median": 23.465984344482422
+  },
+  "full N=1 concurrent": {
+   "median": 22.81933200004005,
+   "min": 22.35896000001958,
+   "max": 23.49972600006822,
+   "issue_median": 1.0077310000724538,
+   "gpu_event_median": 22.800479888916016
+  },
+  "engine N=1 concurrent": {
+   "median": 22.478638000052342,
+   "min": 22.126172999946903,
+   "max": 22.940304000030665,
+   "issue_median": 22.367361999954483,
+   "gpu_event_median": 22.41257667541504
+  },
+  "piecewise N=2 sequential": {
+   "median": 43.88568000001669,
+   "min": 43.340981999904216,
+   "max": 44.47539600005257,
+   "issue_median": 21.370323000041935,
+   "gpu_event_median": 43.86479949951172
+  },
+  "piecewise N=2 concurrent": {
+   "median": 41.745639000055235,
+   "min": 40.3044619999946,
+   "max": 43.453151999983675,
+   "issue_median": 21.757849999971768,
+   "gpu_event_median": 41.72825622558594
+  },
+  "full N=2 sequential": {
+   "median": 44.96373699998912,
+   "min": 44.20099399999344,
+   "max": 46.19372199999816,
+   "issue_median": 2.002716000106375,
+   "gpu_event_median": 44.9450569152832
+  },
+  "full N=2 concurrent": {
+   "median": 38.179178000063985,
+   "min": 37.60657500004072,
+   "max": 38.51847500004624,
+   "issue_median": 1.9946749999917301,
+   "gpu_event_median": 38.15603256225586
+  },
+  "engine N=2 concurrent": {
+   "median": 42.555719999995745,
+   "min": 41.89094699995621,
+   "max": 46.65801900000588,
+   "issue_median": 42.46310599990011,
+   "gpu_event_median": 42.498878479003906
+  },
+  "piecewise N=3 sequential": {
+   "median": 67.37854499999685,
+   "min": 66.21075800001108,
+   "max": 69.51686100001098,
+   "issue_median": 33.64096400002836,
+   "gpu_event_median": 67.35916900634766
+  },
+  "piecewise N=3 concurrent": {
+   "median": 58.65594299996246,
+   "min": 57.73908100002245,
+   "max": 64.235272000019,
+   "issue_median": 32.11533200010308,
+   "gpu_event_median": 58.63600158691406
+  },
+  "full N=3 sequential": {
+   "median": 69.33514399997875,
+   "min": 65.71033099999113,
+   "max": 70.80008900004486,
+   "issue_median": 2.9797619999953895,
+   "gpu_event_median": 69.32032012939453
+  },
+  "full N=3 concurrent": {
+   "median": 54.49303599993982,
+   "min": 53.56898699994872,
+   "max": 56.86509400004525,
+   "issue_median": 3.0069680000224253,
+   "gpu_event_median": 54.4666862487793
+  },
+  "engine N=3 concurrent": {
+   "median": 61.618500999998105,
+   "min": 60.23644200001854,
+   "max": 67.26503300001241,
+   "issue_median": 61.5353650000543,
+   "gpu_event_median": 61.56556701660156
+  },
+  "piecewise N=4 sequential": {
+   "median": 91.49211000010382,
+   "min": 89.45262099996398,
+   "max": 98.67388100008156,
+   "issue_median": 56.82553899998766,
+   "gpu_event_median": 91.47049713134766
+  },
+  "piecewise N=4 concurrent": {
+   "median": 77.61689100004787,
+   "min": 75.65997999995488,
+   "max": 81.22541099999125,
+   "issue_median": 42.44139600007202,
+   "gpu_event_median": 77.59919738769531
+  },
+  "full N=4 sequential": {
+   "median": 93.406965999975,
+   "min": 90.027407999969,
+   "max": 103.11771400006364,
+   "issue_median": 4.016164999939065,
+   "gpu_event_median": 93.38902282714844
+  },
+  "full N=4 concurrent": {
+   "median": 72.2930050000059,
+   "min": 71.5559889999895,
+   "max": 74.27764299995943,
+   "issue_median": 4.081611999936285,
+   "gpu_event_median": 72.2718734741211
+  },
+  "engine N=4 concurrent": {
+   "median": 85.3050709999934,
+   "min": 78.47267900001498,
+   "max": 90.91337200004546,
+   "issue_median": 85.15794200002347,
+   "gpu_event_median": 85.21366119384766
+  },
+  "piecewise N=8 sequential": {
+   "median": 180.44453600009547,
+   "min": 176.240732999986,
+   "max": 190.59249700001146,
+   "issue_median": 146.07966600010514,
+   "gpu_event_median": 180.42662048339844
+  },
+  "piecewise N=8 concurrent": {
+   "median": 157.27954800001953,
+   "min": 144.999007000024,
+   "max": 167.95686999989812,
+   "issue_median": 87.93891400000575,
+   "gpu_event_median": 157.2581787109375
+  },
+  "full N=8 sequential": {
+   "median": 188.7853929999892,
+   "min": 181.34654799996497,
+   "max": 196.50238300005185,
+   "issue_median": 76.11697599998024,
+   "gpu_event_median": 188.7683868408203
+  },
+  "full N=8 concurrent": {
+   "median": 166.30483800008733,
+   "min": 154.0983029999552,
+   "max": 177.81576300001234,
+   "issue_median": 8.477956999968228,
+   "gpu_event_median": 166.27349853515625
+  },
+  "engine N=8 concurrent": {
+   "median": 185.5009760000712,
+   "min": 165.18417599991153,
+   "max": 211.26826999989134,
+   "issue_median": 185.37978799997745,
+   "gpu_event_median": 185.41346740722656
+  }
+ },
+ "concurrent_vs_sequential_rounds_differing": {
+  "piecewise N=1": 0,
+  "full N=1": 0,
+  "piecewise N=2": 0,
+  "full N=2": 0,
+  "piecewise N=3": 0,
+  "full N=3": 0,
+  "piecewise N=4": 0,
+  "full N=4": 0,
+  "piecewise N=8": 0,
+  "full N=8": 0
+ }
+}
