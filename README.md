@@ -115,4 +115,4 @@ Ideas from published work, re-implemented here; no code was copied from these pr
 - FastServe: preempting a request after its first token, measured and left off.
 
 `benchmark/` and `public-workloads.json` are the organizer's participant kit. The report
-([report.pdf](report.pdf)) lists contributions and AI-assisted coding.
+([report.pdf](report.pdf)) lists contributions and AI assistance.
